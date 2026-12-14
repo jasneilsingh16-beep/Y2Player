@@ -36,6 +36,12 @@ FFMPEG = shutil.which("ffmpeg") or "ffmpeg"
 FFPROBE = shutil.which("ffprobe") or "ffprobe"
 TOLERANCE_S = 15.0
 AUDIO_FILTER = "loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000"
+# Films: x264 RF 23 and 160k sound. --tv: RF 26 and 96k, about a third smaller,
+# which a sitcom on a 480x360 screen does not show.
+QUALITY = {"crf": 23, "audio": "160k"}
+TV_QUALITY = {"crf": 26, "audio": "96k"}
+# Stops before the card is this full, so the player keeps room for its own files.
+MIN_FREE_BYTES = 1_500_000_000
 
 
 def run(cmd, **kw):
@@ -111,7 +117,7 @@ def english_srt(src, streams, dest):
 
 def encode_audio(src, audio_index, out):
     run([FFMPEG, "-nostdin", "-v", "error", "-y", "-i", src, "-map", f"0:{audio_index}", "-vn",
-         "-af", AUDIO_FILTER, "-ac", "2", "-c:a", "aac", "-b:a", "160k", out])
+         "-af", AUDIO_FILTER, "-ac", "2", "-c:a", "aac", "-b:a", QUALITY["audio"], out])
 
 
 def encode(src, dest_dir, name, work):
@@ -142,7 +148,8 @@ def encode(src, dest_dir, name, work):
     print("  picture ...", flush=True)
     run([FFMPEG, "-nostdin", "-v", "error", "-stats", "-y", "-i", src, "-map", f"0:{video['index']}", "-an",
          "-vf", ",".join(chain), "-fpsmax", "30",
-         "-c:v", "libx264", "-preset", "slow", "-crf", "23", "-profile:v", "main", "-level", "3.0", v_tmp],
+         "-c:v", "libx264", "-preset", "slow", "-crf", str(QUALITY["crf"]), "-profile:v", "main", "-level", "3.0",
+         v_tmp],
         cwd=work)
     run([FFMPEG, "-nostdin", "-v", "error", "-y", "-i", v_tmp, "-i", a_tmp, "-map", "0:v:0", "-map", "1:a:0",
          "-c", "copy", "-map_chapters", "-1", "-map_metadata", "-1", "-metadata", f"title={name}",
@@ -183,7 +190,10 @@ def main():
     ap.add_argument("--check", help="report films under this folder whose sound stops early")
     ap.add_argument("--fix-audio", help="a film on the card whose sound should be rebuilt")
     ap.add_argument("--source", help="the original file for --fix-audio")
+    ap.add_argument("--tv", action="store_true", help="smaller files for TV episodes")
     args = ap.parse_args()
+    if args.tv:
+        QUALITY.update(TV_QUALITY)
 
     if args.check:
         bad = 0
@@ -217,6 +227,11 @@ def main():
         failed = 0
         for src, folder, name in jobs:
             print(name, flush=True)
+            free = shutil.disk_usage(os.path.splitdrive(os.path.abspath(folder))[0] + os.sep).free
+            if free < MIN_FREE_BYTES:
+                print(f" -> STOPPED: only {free / 1e9:.1f} GB free on the card", flush=True)
+                failed += 1
+                break
             try:
                 result = encode(src, folder, name, work)
             except Exception as ex:  # noqa: BLE001 - one bad film must not stop the rest
