@@ -8,6 +8,7 @@ import com.schulzcode.y2player.core.state.PlayerPreferencesState
 import com.schulzcode.y2player.input.HapticLevel
 import com.schulzcode.y2player.playback.CrossfadeMode
 import com.schulzcode.y2player.playback.ReplayGainMode
+import com.schulzcode.y2player.playback.VolumeCurve
 import com.schulzcode.y2player.playback.VolumeMode
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -51,6 +52,19 @@ class PreferenceBackupTest {
         )
         val persistedBackupFields = PreferenceBackup.encode(expected).toMap()
         assertEquals(expected, PreferenceBackup.decode(persistedBackupFields))
+    }
+
+    @Test fun oldBackupLevelsMoveOntoThePhoneShapedCurve() {
+        val old = PreferenceBackup.encode(
+            PlayerPreferencesState(volumeMode = VolumeMode.PERCEPTUAL, volumeLevel = 20)
+        ).toMutableMap().apply { remove("volume_curve") }
+
+        // Level 20 was 24 dB down on the old even curve; level 11 is 24.6 dB down on the new one.
+        assertEquals(11, PreferenceBackup.decode(old).volumeLevel)
+        assertEquals(VolumeCurve.STEPS, PreferenceBackup.decode(old + ("volume_level" to "40")).volumeLevel)
+        assertEquals(0, PreferenceBackup.decode(old + ("volume_level" to "0")).volumeLevel)
+        // A backup made on the new curve is left alone.
+        assertEquals(20, PreferenceBackup.decode(old + ("volume_curve" to "2")).volumeLevel)
     }
 
     @Test fun oldBackupsReceiveStableDefaultsForNewSortingPolicies() {

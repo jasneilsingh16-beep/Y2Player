@@ -19,6 +19,7 @@ object PreferenceBackup {
         "verbose_diagnostics" to value.verboseDiagnostics.toString(),
         "volume_mode" to value.volumeMode.storageId,
         "volume_level" to value.volumeLevel.toString(),
+        "volume_curve" to VolumeCurve.CURVE_VERSION.toString(),
         "replay_gain_mode" to value.replayGainMode.storageId,
         "haptic_level" to value.hapticLevel.storageId,
         "wrap_lists" to value.wrapLists.toString(),
@@ -91,7 +92,12 @@ object PreferenceBackup {
             uiSoundEffectsEnabled = boolean("ui_sound_effects"),
             verboseDiagnostics = boolean("verbose_diagnostics"),
             volumeMode = enum("volume_mode", VolumeMode.values(), VolumeMode::storageId),
-            volumeLevel = integer("volume_level").also { require(it in 0..VolumeCurve.STEPS) { "Invalid volume setting" } },
+            volumeLevel = integer("volume_level").also { require(it in 0..VolumeCurve.STEPS) { "Invalid volume setting" } }
+                .let { level ->
+                    // Backups made before the phone-shaped curve hold a level on the old even-dB one.
+                    if ((values["volume_curve"]?.toIntOrNull() ?: 1) >= VolumeCurve.CURVE_VERSION) level
+                    else VolumeCurve.levelFromVersion1(level)
+                },
             replayGainMode = enum("replay_gain_mode", ReplayGainMode.values(), ReplayGainMode::storageId),
             hapticLevel = enum("haptic_level", HapticLevel.values(), HapticLevel::storageId),
             wrapLists = boolean("wrap_lists"),

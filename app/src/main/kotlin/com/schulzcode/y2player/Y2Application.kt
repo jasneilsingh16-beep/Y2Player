@@ -10,6 +10,7 @@ import android.content.IntentFilter
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import com.schulzcode.y2player.bluetooth.WifiCoexistence
 import com.schulzcode.y2player.diagnostics.Ev
 import com.schulzcode.y2player.diagnostics.Sub
 import com.schulzcode.y2player.core.state.ScreenContent
@@ -72,7 +73,13 @@ class Y2Application : Application() {
             if (intent?.action != BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED) return
             val state = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, BluetoothProfile.STATE_DISCONNECTED)
             mainHandler.removeCallbacks(mediaButtonReassert)
+            if (state == BluetoothProfile.STATE_DISCONNECTED) {
+                // Logged so a link that keeps dropping shows up on the card's log.
+                container.eventLog.info(Sub.BLUETOOTH, Ev.BT_OPERATION, "operation" to "a2dp_link", "state" to "disconnected")
+            }
             if (state != BluetoothProfile.STATE_CONNECTED) return
+            container.eventLog.info(Sub.BLUETOOTH, Ev.BT_OPERATION, "operation" to "a2dp_link", "state" to "connected")
+            WifiCoexistence.quietForBluetoothAudio(this@Y2Application, container.eventLog)
             reassertMediaButtons("a2dp_connected")
             mainHandler.postDelayed(mediaButtonReassert, AVRCP_SETTLE_MS)
             mainHandler.postDelayed(mediaButtonReassert, AVRCP_SETTLE_MS * 3)
@@ -155,6 +162,13 @@ class Y2Application : Application() {
                 IntentFilter(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED)
             )
         }.onFailure { container.logger.warn("MediaButton", "A2DP ownership watch unavailable: ${it.message}") }
+        // Headphones already connected when the app starts send no broadcast.
+        runCatching {
+            val adapter = android.bluetooth.BluetoothAdapter.getDefaultAdapter()
+            if (adapter?.getProfileConnectionState(BluetoothProfile.A2DP) == BluetoothProfile.STATE_CONNECTED) {
+                WifiCoexistence.quietForBluetoothAudio(this, container.eventLog)
+            }
+        }
 
         Thread({
             runCatching {

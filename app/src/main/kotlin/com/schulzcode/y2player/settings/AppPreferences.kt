@@ -13,14 +13,50 @@ import com.schulzcode.y2player.playback.CrossfadeMode
 import com.schulzcode.y2player.playback.ReplayGainMode
 import com.schulzcode.y2player.playback.VolumeCurve
 import com.schulzcode.y2player.playback.VolumeMode
+import com.schulzcode.y2player.playback.VolumeModeTransfer
+import android.media.AudioManager
 
 class AppPreferences(context: Context) {
-    private val preferences = context.applicationContext.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val preferences = appContext.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
 
     private var cached: PlayerPreferencesState? = null
 
     @Synchronized
-    fun snapshot(): PlayerPreferencesState = cached ?: readSnapshot().also { cached = it }
+    fun snapshot(): PlayerPreferencesState = cached ?: run {
+        migrateVolumeCurve()
+        readSnapshot().also { cached = it }
+    }
+
+    /**
+     * Once per curve version: puts the volume on the phone-shaped in-app curve.
+     *
+     * Android's own music volume on this MediaTek firmware is quiet through most of
+     * its travel and cannot be reshaped by an app, so System volume is moved to
+     * in-app volume at the same position the wheel was at. A level saved on the
+     * old even-dB curve is moved to the level that sounds the same on the new one.
+     * Choosing System volume again afterwards is respected.
+     */
+    private fun migrateVolumeCurve() {
+        if (integer(KEY_VOLUME_CURVE, 1) >= VolumeCurve.CURVE_VERSION) return
+        val mode = VolumeMode.fromStorage(string(KEY_VOLUME_MODE, null))
+        val level = if (mode == VolumeMode.PERCEPTUAL) {
+            VolumeCurve.levelFromVersion1(integer(KEY_VOLUME_LEVEL, VolumeCurve.STEPS))
+        } else {
+            runCatching {
+                val audio = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                VolumeModeTransfer.appLevelFromSystemIndex(
+                    audio.getStreamVolume(AudioManager.STREAM_MUSIC),
+                    audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                )
+            }.getOrDefault(VolumeCurve.DEFAULT_LEVEL)
+        }
+        preferences.edit()
+            .putString(KEY_VOLUME_MODE, VolumeMode.PERCEPTUAL.storageId)
+            .putInt(KEY_VOLUME_LEVEL, VolumeCurve.clampLevel(level))
+            .putInt(KEY_VOLUME_CURVE, VolumeCurve.CURVE_VERSION)
+            .commit()
+    }
 
     private fun readSnapshot(): PlayerPreferencesState = PlayerPreferencesState(
         uiSoundEffectsEnabled = boolean(KEY_UI_SOUND_EFFECTS, false),
@@ -172,6 +208,9 @@ class AppPreferences(context: Context) {
             putBoolean(KEY_VERBOSE_DIAGNOSTICS, value.verboseDiagnostics)
             putString(KEY_VOLUME_MODE, value.volumeMode.storageId)
             putInt(KEY_VOLUME_LEVEL, VolumeCurve.clampLevel(value.volumeLevel))
+            // A restored System volume is moved to in-app volume when the app next
+            // starts; in-app levels were already moved by PreferenceBackup.decode.
+            if (value.volumeMode == VolumeMode.PERCEPTUAL) putInt(KEY_VOLUME_CURVE, VolumeCurve.CURVE_VERSION)
             putString(KEY_REPLAY_GAIN_MODE, value.replayGainMode.storageId)
             putString(KEY_HAPTIC_LEVEL, value.hapticLevel.storageId)
             putBoolean(KEY_WRAP_LISTS, value.wrapLists)
@@ -248,6 +287,7 @@ class AppPreferences(context: Context) {
         private const val KEY_VERBOSE_DIAGNOSTICS = "verbose_diagnostics"
         private const val KEY_VOLUME_MODE = "volume_mode"
         private const val KEY_VOLUME_LEVEL = "volume_level"
+        private const val KEY_VOLUME_CURVE = "volume_curve"
         private const val KEY_REPLAY_GAIN_MODE = "replay_gain_mode"
         private const val KEY_HAPTIC_LEVEL = "haptic_level"
         private const val KEY_WRAP_LISTS = "wrap_lists"

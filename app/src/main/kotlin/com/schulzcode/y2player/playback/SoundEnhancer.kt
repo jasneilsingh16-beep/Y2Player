@@ -328,9 +328,8 @@ internal class SoundEnhancer(private val sampleRate: Int = PcmFormat.SAMPLE_RATE
     }
 
     private fun configureLoudness() {
-        // The volume curve is linear in dB, so the fraction says how far below full
-        // volume the ear is; the quieter, the more bass and treble it needs.
-        val belowFullDb = -VolumeCurve.RANGE_DB.toFloat() * (1f - volumeFraction.coerceIn(0f, 1f))
+        // How far below full volume the ear is; the quieter, the more bass and treble it needs.
+        val belowFullDb = VolumeCurve.decibelsBelowFull(volumeFraction)
         val loudness = ((belowFullDb - LOUDNESS_FROM_DB) / (LOUDNESS_FULL_DB - LOUDNESS_FROM_DB)).coerceIn(0f, 1f)
         if (abs(loudness - activeLoudness) > .02f) {
             activeLoudness = loudness

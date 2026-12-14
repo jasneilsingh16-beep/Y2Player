@@ -3,6 +3,10 @@
 ## Unreleased
 
 - Added `.m4b` audiobook indexing and AAC/ALAC playback through the existing FFmpeg MOV/MP4 path.
+- Volume is shaped like a phone's: big steps at the bottom, fine ones at the top, and half-way is 12 dB down (it was 24), so headphones are comfortable mid-wheel. System volume moves to in-app volume once, at the same wheel position; saved and backed-up levels move to the level that sounds the same.
+- Bluetooth: while headphones are connected, an idle Wi-Fi (on but not joined to a network) and "scanning always available" are switched off. Their scans share the MT6582's one radio and were making the sound stutter and the link drop and reconnect every 7 to 40 seconds. Link drops and reconnects now go to the card's event log.
+- Bluetooth: the audio output holds about half a second instead of a fifth, so a slow decode block no longer becomes a gap over A2DP.
+- Added `tools/video/encode_for_y2.py`: sound and picture are encoded separately and joined, each film is checked to run full length before it is copied, and film sound is levelled to -16 LUFS. The old one-pass encode cut The Princess Diaries' sound off at 69 minutes without an error.
 
 ## 2.5 — FM radio and unified search
 

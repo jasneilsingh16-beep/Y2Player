@@ -184,7 +184,12 @@ internal class AudioTrackOutput : AudioOutput, PcmSink {
         }
 
         val frameBytes = PcmFormat.PCM16_BYTES_PER_FRAME
-        val bufferBytes = maxOf(minimumBytes * 2, PcmFormat.PCM16_BLOCK_BYTES * 2)
+        // About half a second. Two blocks (0.19 s) was enough for the wired DAC, but
+        // KitKat's A2DP output mixes in larger, later periods, and a busy decode or
+        // Enhance block on the MT6582 then ran the track dry: a click or gap over
+        // Bluetooth. Pause, volume and fades act on the track at once, and seeks and
+        // skips flush it, so the deeper buffer adds no felt delay.
+        val bufferBytes = maxOf(minimumBytes * 4, PcmFormat.PCM16_BLOCK_BYTES * BUFFER_BLOCKS)
             .coerceAtMost(MAX_AUDIO_TRACK_BUFFER_BYTES)
             .let { it - (it % frameBytes) }
 
@@ -296,5 +301,6 @@ internal class AudioTrackOutput : AudioOutput, PcmSink {
 
     companion object {
         private const val MAX_AUDIO_TRACK_BUFFER_BYTES = 256 * 1024
+        private const val BUFFER_BLOCKS = 6
     }
 }

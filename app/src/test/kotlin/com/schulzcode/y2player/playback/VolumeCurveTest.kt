@@ -29,13 +29,33 @@ class VolumeCurveTest {
         }
     }
 
-    @Test fun everyAudibleStepIsUniformAndNearTheJustNoticeableDifference() {
+    @Test fun stepsAreBigLowDownAndFineAtTheTopLikeAPhone() {
         val steps = (2..VolumeCurve.STEPS).map(::stepDecibels)
-        val smallest = steps.minOrNull()!!
-        val largest = steps.maxOrNull()!!
-        assertTrue("largest step was $largest dB", largest <= 1.3)
-        assertTrue("smallest step was $smallest dB", smallest >= 1.0)
-        assertTrue("steps are not uniform: $smallest..$largest", largest - smallest < 0.05)
+        // Each step is at least as big as the one above it.
+        for (i in 1 until steps.size) {
+            assertTrue("step ${i + 2} (${steps[i]}) exceeds step ${i + 1} (${steps[i - 1]})", steps[i] <= steps[i - 1] + 1e-3)
+        }
+        assertTrue("bottom step was ${steps.first()} dB", steps.first() in 2.0..3.5)
+        assertTrue("top step was ${steps.last()} dB", steps.last() in 0.3..0.8)
+    }
+
+    @Test fun halfWayIsComfortableListeningNotAWhisper() {
+        assertEquals(-12.0, VolumeCurve.decibelsForLevel(VolumeCurve.STEPS / 2), 1e-9)
+        assertEquals(-50.0, VolumeCurve.decibelsForLevel(1), 1e-9)
+        assertEquals(0.0, VolumeCurve.decibelsForLevel(VolumeCurve.STEPS), 1e-9)
+        assertEquals(12f, VolumeCurve.decibelsBelowFull(.5f), 1e-4f)
+        assertEquals(0f, VolumeCurve.decibelsBelowFull(1f), 1e-4f)
+        assertEquals(50f, VolumeCurve.decibelsBelowFull(0f), 1e-4f)
+    }
+
+    @Test fun oldLevelsMoveToTheLevelThatSoundsTheSame() {
+        assertEquals(0, VolumeCurve.levelFromVersion1(0))
+        assertEquals(VolumeCurve.STEPS, VolumeCurve.levelFromVersion1(VolumeCurve.STEPS))
+        for (old in 1 until VolumeCurve.STEPS) {
+            val oldDb = -48.0 * (1.0 - old / 40.0)
+            val moved = VolumeCurve.levelFromVersion1(old)
+            assertTrue("old $old ($oldDb dB) -> $moved", Math.abs(VolumeCurve.decibelsForLevel(moved) - oldDb) <= 1.5)
+        }
     }
 
     @Test fun outOfRangeLevelsClampInsteadOfThrowing() {
@@ -47,7 +67,7 @@ class VolumeCurveTest {
 
     @Test fun halfTravelIsWellBelowHalfAmplitude() {
         val half = VolumeCurve.gainForLevel(VolumeCurve.STEPS / 2)
-        assertEquals(Math.pow(10.0, VolumeCurve.RANGE_DB / 40.0).toFloat(), half, 1e-4f)
+        assertEquals(Math.pow(10.0, -12.0 / 20.0).toFloat(), half, 1e-4f)
     }
 
     @Test fun adjustLevelSaturatesAtBothEnds() {

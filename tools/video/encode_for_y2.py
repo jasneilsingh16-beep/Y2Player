@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+"""Converts films for the Y2's video player.
+
+Output matches the old HandBrake "Y2 480p" preset: MP4, fitted inside 480x360,
+x264 slow RF 23 main@3.0, at most 30 fps, AAC 160k stereo, an English .srt
+beside the film (or burnt in when the film is not in English).
+
+What changed after The Princess Diaries lost its sound at 69 minutes:
+  * Sound and picture are made in two separate passes and then joined without
+    re-encoding. The old single pass (a 4K HDR tone-map plus a DTS-HD MA
+    decode in one ffmpeg) finished "ok" with the sound stopping partway through
+    and nothing in the log. Made alone, the same sound track comes out whole.
+  * Every film is checked before it reaches the card: sound and picture must
+    both run to the source's length, within fifteen seconds. A short one fails
+    loudly and is never copied.
+  * Film sound is levelled to -16 LUFS (EBU R128, the level phones and podcasts
+    use). A 5.1 mix folded to stereo is otherwise about 20 dB quieter than
+    music, which is why films needed the volume near the top.
+
+Usage:
+  py tools/video/encode_for_y2.py "D:/Movies/Film/film.mkv" --name "Film (1999)" --dest I:/Videos/Films
+  py tools/video/encode_for_y2.py --jobs jobs.tsv      # lines: source<TAB>dest folder<TAB>name
+  py tools/video/encode_for_y2.py --check I:/Videos     # only report films whose sound is short
+  py tools/video/encode_for_y2.py --fix-audio "I:/Videos/Films/x.mp4" --source "D:/.../x.mkv"
+"""
+import argparse
+import glob
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+FFMPEG = shutil.which("ffmpeg") or "ffmpeg"
+FFPROBE = shutil.which("ffprobe") or "ffprobe"
+TOLERANCE_S = 15.0
+AUDIO_FILTER = "loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000"
+
+
+def run(cmd, **kw):
+    r = subprocess.run(cmd, **kw)
+    if r.returncode != 0:
+        raise RuntimeError(f"ffmpeg failed ({r.returncode}): {' '.join(cmd[:6])} ...")
+    return r
+
+
+def probe(path):
+    r = subprocess.run([FFPROBE, "-v", "error", "-show_streams", "-show_format", "-of", "json", path],
+                       capture_output=True, text=True, encoding="utf-8")
+    if r.returncode != 0:
+        raise RuntimeError(f"ffprobe could not read {path}")
+    return json.loads(r.stdout)
+
+
+def lang(s):
+    return (s.get("tags") or {}).get("language", "und")
+
+
+def stream_seconds(path, kind):
+    """Length of the first video or audio stream, read from the packets themselves."""
+    r = subprocess.run([FFPROBE, "-v", "error", "-select_streams", f"{kind}:0", "-show_entries",
+                        "stream=duration", "-of", "csv=p=0", path], capture_output=True, text=True)
+    try:
+        return float(r.stdout.strip().splitlines()[0])
+    except (ValueError, IndexError):
+        return 0.0
+
+
+def check_lengths(path, expected=None):
+    """Returns a problem description, or None when sound and picture both run the full length."""
+    v, a = stream_seconds(path, "v"), stream_seconds(path, "a")
+    if a <= 0:
+        return "no sound track"
+    # Sound running a little past the picture, or a few seconds short over the
+    # credits, is normal; sound that stops well before the picture is the fault.
+    if a < v - TOLERANCE_S:
+        return f"sound {a / 60:.1f} min but picture {v / 60:.1f} min"
+    if expected and min(v, a) < expected - TOLERANCE_S:
+        return f"{min(v, a) / 60:.1f} min of a {expected / 60:.1f} min source"
+    return None
+
+
+def pick_streams(info):
+    streams = info["streams"]
+    video = next(s for s in streams if s["codec_type"] == "video"
+                 and s.get("disposition", {}).get("attached_pic", 0) == 0)
+    audios = [s for s in streams if s["codec_type"] == "audio"]
+    if not audios:
+        raise RuntimeError("source has no sound track")
+    audio = next((s for s in audios if lang(s) == "eng"), audios[0])
+    return video, audio
+
+
+def english_srt(src, streams, dest):
+    folder = os.path.dirname(src)
+    side = [p for p in glob.glob(glob.escape(folder) + "/*.srt") if "sdh" not in p.lower()]
+    side.sort(key=lambda p: ".eng." not in p.lower())
+    if side and len(glob.glob(glob.escape(folder) + "/*.mkv") + glob.glob(glob.escape(folder) + "/*.mp4")) == 1:
+        shutil.copyfile(side[0], dest)
+        return True
+    subs = [s for s in streams if s["codec_type"] == "subtitle"
+            and s["codec_name"] in ("subrip", "ass", "mov_text") and lang(s) == "eng"]
+    subs.sort(key=lambda s: "sdh" in (s.get("tags") or {}).get("title", "").lower())
+    if not subs:
+        return False
+    r = subprocess.run([FFMPEG, "-nostdin", "-v", "error", "-y", "-i", src,
+                        "-map", f"0:{subs[0]['index']}", "-c:s", "srt", dest])
+    return r.returncode == 0 and os.path.getsize(dest) > 0
+
+
+def encode_audio(src, audio_index, out):
+    run([FFMPEG, "-nostdin", "-v", "error", "-y", "-i", src, "-map", f"0:{audio_index}", "-vn",
+         "-af", AUDIO_FILTER, "-ac", "2", "-c:a", "aac", "-b:a", "160k", out])
+
+
+def encode(src, dest_dir, name, work):
+    out = os.path.join(dest_dir, name + ".mp4")
+    if os.path.exists(out):
+        return "skip (already on the card)"
+    info = probe(src)
+    expected = float(info["format"].get("duration") or 0)
+    video, audio = pick_streams(info)
+    foreign = lang(audio) not in ("eng", "und")
+    srt = os.path.join(work, "subs.srt")
+    has_srt = english_srt(src, info["streams"], srt)
+
+    chain = []
+    if video.get("color_transfer") in ("smpte2084", "arib-std-b67"):
+        # Shrunk first: tone-mapping a 4K frame in float is five times slower and no better at 480p.
+        chain.append("scale=w=960:h=-2:flags=bilinear,zscale=t=linear:npl=100,format=gbrpf32le,"
+                     "zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv")
+    chain.append("scale=w=480:h=360:force_original_aspect_ratio=decrease:force_divisible_by=2:"
+                 "flags=lanczos,setsar=1")
+    if foreign and has_srt:
+        chain.append("subtitles=subs.srt:force_style='FontSize=22,Outline=1'")
+    chain.append("format=yuv420p")
+
+    a_tmp, v_tmp, joined = (os.path.join(work, n) for n in ("a.m4a", "v.mp4", "out.mp4"))
+    print("  sound ...", flush=True)
+    encode_audio(src, audio["index"], a_tmp)
+    print("  picture ...", flush=True)
+    run([FFMPEG, "-nostdin", "-v", "error", "-stats", "-y", "-i", src, "-map", f"0:{video['index']}", "-an",
+         "-vf", ",".join(chain), "-fpsmax", "30",
+         "-c:v", "libx264", "-preset", "slow", "-crf", "23", "-profile:v", "main", "-level", "3.0", v_tmp],
+        cwd=work)
+    run([FFMPEG, "-nostdin", "-v", "error", "-y", "-i", v_tmp, "-i", a_tmp, "-map", "0:v:0", "-map", "1:a:0",
+         "-c", "copy", "-map_chapters", "-1", "-map_metadata", "-1", "-metadata", f"title={name}",
+         "-movflags", "+faststart", joined])
+    problem = check_lengths(joined, expected)
+    if problem:
+        raise RuntimeError(f"not copied: {problem}")
+    os.makedirs(dest_dir, exist_ok=True)
+    shutil.copyfile(joined, out + ".part")
+    os.replace(out + ".part", out)
+    if has_srt and not foreign:
+        shutil.copyfile(srt, os.path.join(dest_dir, name + ".srt"))
+    note = " (subs burnt in)" if foreign and has_srt else " (+srt)" if has_srt else ""
+    return f"ok {os.path.getsize(out) / 1e6:.0f} MB{note}"
+
+
+def fix_audio(film, src, work):
+    """Keeps a film's picture and replaces its sound with a fresh, whole, levelled track."""
+    _, audio = pick_streams(probe(src))
+    a_tmp, joined = os.path.join(work, "a.m4a"), os.path.join(work, "fixed.mp4")
+    encode_audio(src, audio["index"], a_tmp)
+    run([FFMPEG, "-nostdin", "-v", "error", "-y", "-i", film, "-i", a_tmp, "-map", "0:v:0", "-map", "1:a:0",
+         "-c", "copy", "-map_chapters", "-1", "-map_metadata", "0", "-movflags", "+faststart", joined])
+    problem = check_lengths(joined)
+    if problem:
+        raise RuntimeError(f"not replaced: {problem}")
+    shutil.copyfile(joined, film + ".part")
+    os.replace(film + ".part", film)
+    return "ok"
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("sources", nargs="*")
+    ap.add_argument("--name", help="title on the card, e.g. 'Notting Hill (1999)' (one source only)")
+    ap.add_argument("--dest", default="I:/Videos/Films")
+    ap.add_argument("--jobs", help="TSV: source, dest folder, name")
+    ap.add_argument("--check", help="report films under this folder whose sound stops early")
+    ap.add_argument("--fix-audio", help="a film on the card whose sound should be rebuilt")
+    ap.add_argument("--source", help="the original file for --fix-audio")
+    args = ap.parse_args()
+
+    if args.check:
+        bad = 0
+        for path in sorted(glob.glob(os.path.join(args.check, "**", "*.mp4"), recursive=True)):
+            problem = check_lengths(path)
+            if problem:
+                bad += 1
+                print(f"SHORT  {path}: {problem}")
+        print(f"{bad} film(s) with a problem")
+        return 1 if bad else 0
+
+    with tempfile.TemporaryDirectory(prefix="y2video-") as work:
+        if args.fix_audio:
+            if not args.source:
+                ap.error("--fix-audio needs --source")
+            print(args.fix_audio, "->", fix_audio(args.fix_audio, args.source, work))
+            return 0
+        jobs = []
+        if args.jobs:
+            with open(args.jobs, encoding="utf-8") as f:
+                for line in f:
+                    if line.strip() and not line.startswith("#"):
+                        src, folder, name = line.rstrip("\n").split("\t")
+                        jobs.append((src, folder, name))
+        for src in args.sources:
+            name = args.name if (args.name and len(args.sources) == 1) else \
+                os.path.splitext(os.path.basename(src))[0]
+            jobs.append((src, args.dest, name))
+        if not jobs:
+            ap.error("nothing to do")
+        failed = 0
+        for src, folder, name in jobs:
+            print(name, flush=True)
+            try:
+                result = encode(src, folder, name, work)
+            except Exception as ex:  # noqa: BLE001 - one bad film must not stop the rest
+                result, failed = f"FAILED {ex}", failed + 1
+            for leftover in os.listdir(work):
+                os.remove(os.path.join(work, leftover))
+            print(" ->", result, flush=True)
+        print("all done" + (f", {failed} failed" if failed else ""))
+        return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
