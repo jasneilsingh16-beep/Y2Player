@@ -173,7 +173,8 @@ object PreferenceBackup {
 
     private val OPTIONAL_KEYS = setOf(
         "album_sort_order", "year_sort_order", "show_fm_radio", "seek_when_locked", "skin_id",
-        "use_24_hour_clock", "show_status_clock", "bedtime_start_hour", "bedtime_end_hour", "enhance_sound"
+        "use_24_hour_clock", "show_status_clock", "bedtime_start_hour", "bedtime_end_hour", "enhance_sound",
+        "volume_curve"
     )
     private val REQUIRED_KEYS = encode(PlayerPreferencesState()).keys - OPTIONAL_KEYS
 }
