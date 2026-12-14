@@ -48,7 +48,7 @@ internal object WifiCoexistence {
     @SuppressLint("MissingPermission")
     fun quietIfHeadphonesConnected(context: Context, eventLog: EventLog) {
         val adapter = BluetoothAdapter.getDefaultAdapter() ?: return
-        if (adapter.getProfileConnectionState(BluetoothProfile.A2DP) == BluetoothProfile.STATE_CONNECTED) {
+        if (adapter.getProfileConnectionState(BluetoothProfile.A2DP) == BluetoothAdapter.STATE_CONNECTED) {
             quietForBluetoothAudio(context, eventLog)
         }
     }
