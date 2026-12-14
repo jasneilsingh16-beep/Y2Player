@@ -163,12 +163,7 @@ class Y2Application : Application() {
             )
         }.onFailure { container.logger.warn("MediaButton", "A2DP ownership watch unavailable: ${it.message}") }
         // Headphones already connected when the app starts send no broadcast.
-        runCatching {
-            val adapter = android.bluetooth.BluetoothAdapter.getDefaultAdapter()
-            if (adapter?.getProfileConnectionState(BluetoothProfile.A2DP) == BluetoothProfile.STATE_CONNECTED) {
-                WifiCoexistence.quietForBluetoothAudio(this, container.eventLog)
-            }
-        }
+        runCatching { WifiCoexistence.quietIfHeadphonesConnected(this, container.eventLog) }
 
         Thread({
             runCatching {

@@ -1,5 +1,8 @@
 package com.schulzcode.y2player.bluetooth
 
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.net.wifi.WifiManager
 import android.provider.Settings
@@ -36,6 +39,19 @@ internal object WifiCoexistence {
 
     /** Pure decision, kept separate so it can be tested without Android. */
     fun shouldSwitchOffWifi(wifiOn: Boolean, joinedNetwork: Boolean): Boolean = wifiOn && !joinedNetwork
+
+    /**
+     * For headphones already connected when the app starts, which send no broadcast.
+     * API 19 needs only BLUETOOTH, which the manifest holds; lint asks for API 31's
+     * BLUETOOTH_CONNECT, as it does for BluetoothController.
+     */
+    @SuppressLint("MissingPermission")
+    fun quietIfHeadphonesConnected(context: Context, eventLog: EventLog) {
+        val adapter = BluetoothAdapter.getDefaultAdapter() ?: return
+        if (adapter.getProfileConnectionState(BluetoothProfile.A2DP) == BluetoothProfile.STATE_CONNECTED) {
+            quietForBluetoothAudio(context, eventLog)
+        }
+    }
 
     fun quietForBluetoothAudio(context: Context, eventLog: EventLog): Outcome {
         val app = context.applicationContext
