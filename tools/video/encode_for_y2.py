@@ -98,15 +98,66 @@ def pick_streams(info):
     return video, audio
 
 
+OTHER_LANGUAGES = ("spa", "fre", "fra", "ger", "deu", "ita", "por", "chi", "zho", "ara", "dut", "nld", "rus",
+                   "kor", "jpn", "tur", "swe", "nor", "dan", "fin", "pol", "heb", "gre", "hun", "cze", "rum",
+                   "vie", "tha", "ind", "may", "spanish", "french", "german", "italian", "portuguese",
+                   "chinese", "arabic", "dutch", "russian", "korean", "japanese")
+VIDEO_EXTS = (".mkv", ".mp4", ".avi", ".m4v", ".mov")
+
+
+def _copy_as_utf8(src, dest):
+    """Android's timed-text reader wants UTF-8; many .srt files are Windows-1252."""
+    raw = open(src, "rb").read()
+    for enc in ("utf-8-sig", "cp1252", "latin-1"):
+        try:
+            text = raw.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    with open(dest, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+
+
 def english_srt(src, streams, dest):
+    """An English text subtitle for src, written to dest as UTF-8. Looked for in order:
+    a .srt named after the file (beside it, or in Subs/), any English .srt when the
+    folder holds only this video, then an English text track inside the file.
+    Image subtitles (Blu-ray PGS, DVD VobSub) cannot become .srt and are skipped."""
     folder = os.path.dirname(src)
-    side = [p for p in glob.glob(glob.escape(folder) + "/*.srt") if "sdh" not in p.lower()]
-    side.sort(key=lambda p: ".eng." not in p.lower())
-    if side and len(glob.glob(glob.escape(folder) + "/*.mkv") + glob.glob(glob.escape(folder) + "/*.mp4")) == 1:
-        shutil.copyfile(side[0], dest)
+    stem = os.path.splitext(os.path.basename(src))[0].lower()
+    found = []
+    for pattern in ("*.srt", "[Ss]ubs/*.srt", "[Ss]ubs/*/*.srt"):
+        found += glob.glob(os.path.join(glob.escape(folder), pattern))
+    videos = [p for p in os.listdir(folder) if p.lower().endswith(VIDEO_EXTS)]
+
+    def tag(p):  # the part of the name that is not the video's own name
+        name = os.path.basename(p).lower()
+        return name[len(stem):] if name.startswith(stem) else name
+
+    def english(p):
+        t = tag(p)
+        return any(k in t for k in ("eng", "english", ".en.", "_en.", "-en."))
+
+    def usable(p):
+        t = tag(p)
+        if "forced" in t:  # only the foreign-language lines
+            return False
+        return english(p) or not any(k in t for k in OTHER_LANGUAGES)
+
+    own = [p for p in found if os.path.basename(p).lower().startswith(stem)
+           or stem in os.path.dirname(p).lower()]
+    pool = [p for p in (own or (found if len(videos) == 1 else [])) if usable(p)]
+    # English first, then plain over SDH (SDH still beats none), then the fullest file.
+    pool.sort(key=lambda p: (not english(p), any(k in tag(p) for k in ("sdh", "hearing", ".cc.")),
+                             -os.path.getsize(p)))
+    if pool:
+        _copy_as_utf8(pool[0], dest)
         return True
-    subs = [s for s in streams if s["codec_type"] == "subtitle"
-            and s["codec_name"] in ("subrip", "ass", "mov_text") and lang(s) == "eng"]
+    text = [s for s in streams if s["codec_type"] == "subtitle" and s["codec_name"] in ("subrip", "ass", "mov_text")
+            and "forced" not in (s.get("tags") or {}).get("title", "").lower()
+            and not s.get("disposition", {}).get("forced", 0)]
+    # English-tagged tracks, else untagged ones (many web releases leave the language blank).
+    subs = [s for s in text if lang(s) == "eng"] or [s for s in text if lang(s) == "und"]
     subs.sort(key=lambda s: "sdh" in (s.get("tags") or {}).get("title", "").lower())
     if not subs:
         return False
@@ -191,7 +242,30 @@ def main():
     ap.add_argument("--fix-audio", help="a film on the card whose sound should be rebuilt")
     ap.add_argument("--source", help="the original file for --fix-audio")
     ap.add_argument("--tv", action="store_true", help="smaller files for TV episodes")
+    ap.add_argument("--add-subs", action="store_true",
+                    help="with --jobs: add a missing English .srt beside films already on the card")
     args = ap.parse_args()
+    if args.add_subs:
+        added = missing = 0
+        with open(args.jobs, encoding="utf-8") as f:
+            for line in f:
+                if not line.strip() or line.startswith("#"):
+                    continue
+                src, folder, name = line.rstrip("\n").split("\t")
+                film, srt = (os.path.join(folder, name + ext) for ext in (".mp4", ".srt"))
+                if not os.path.exists(film) or os.path.exists(srt) or not os.path.exists(src):
+                    continue
+                info = probe(src)
+                if lang(pick_streams(info)[1]) not in ("eng", "und"):
+                    continue  # subtitles were burnt in
+                if english_srt(src, info["streams"], srt):
+                    added += 1
+                    print("added  ", name)
+                else:
+                    missing += 1
+                    print("none   ", name, "(no English text subtitles in the source)")
+        print(f"{added} added, {missing} without")
+        return 0
     if args.tv:
         QUALITY.update(TV_QUALITY)
 
