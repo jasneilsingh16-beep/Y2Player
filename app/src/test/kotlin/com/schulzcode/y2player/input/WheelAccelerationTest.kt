@@ -15,10 +15,10 @@ class WheelAccelerationTest {
         val acceleration = WheelAcceleration()
         assertEquals(1, acceleration.delta(1, 0, enabled = true))
         assertEquals(1, acceleration.delta(1, 150, enabled = true))
-        assertEquals(3, acceleration.delta(1, 300, enabled = true))
-        assertEquals(3, acceleration.delta(1, 380, enabled = true))
-        assertEquals(5, acceleration.delta(1, 460, enabled = true))
-        assertEquals(5, acceleration.delta(1, 540, enabled = true))
+        assertEquals(1, acceleration.delta(1, 300, enabled = true))
+        assertEquals(1, acceleration.delta(1, 380, enabled = true))
+        assertEquals(2, acceleration.delta(1, 460, enabled = true))
+        assertEquals(2, acceleration.delta(1, 540, enabled = true))
     }
 
     @Test fun slowingRestoresPrecisionImmediately() {
@@ -33,7 +33,7 @@ class WheelAccelerationTest {
         repeat(5) { acceleration.delta(1, it * 70L, enabled = true) }
         assertEquals(-1, acceleration.delta(-1, 360, enabled = true))
         assertEquals(-1, acceleration.delta(-1, 430, enabled = true))
-        assertEquals(-3, acceleration.delta(-1, 500, enabled = true))
+        assertEquals(-1, acceleration.delta(-1, 500, enabled = true))
     }
 
     @Test fun disabledScreensNeverAccumulateAcceleration() {
@@ -87,7 +87,7 @@ class WheelAccelerationTest {
         }
 
         assertEquals(
-            WheelMovement.Rows(3),
+            WheelMovement.Rows(1),
             acceleration.movement(1, 540L, enabled = true, alphabetEnabled = true)
         )
     }
@@ -101,7 +101,7 @@ class WheelAccelerationTest {
                 enabled = true,
                 alphabetEnabled = false
             )
-            assertEquals(WheelMovement.Rows(if (index < 2) 1 else if (index < 4) 3 else 5), movement)
+            assertEquals(WheelMovement.Rows(if (index < 4) 1 else 2), movement)
         }
     }
 }

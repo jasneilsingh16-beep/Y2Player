@@ -12,6 +12,7 @@ import com.schulzcode.y2player.diagnostics.DiagnosticLogger
 import com.schulzcode.y2player.input.HardwareKeyGate
 import com.schulzcode.y2player.video.VideoActivity
 import com.schulzcode.y2player.input.InputProbe
+import com.schulzcode.y2player.input.PocketLock
 import com.schulzcode.y2player.input.isMediaTransportKey
 import kotlin.math.abs
 
@@ -25,7 +26,12 @@ class MediaButtonReceiver : BroadcastReceiver() {
         val fromLocalKeypad = HardwareKeyGate.isLocalKeypad(event.deviceId)
         // While a video is on screen it owns the transport keys, so a headset
         // button never starts music underneath it.
-        if (VideoActivity.consumeMediaKey(event, fromLocalKeypad)) return
+        if (VideoActivity.consumeMediaKey(event, fromLocalKeypad,
+                LocalVolumeKeyPolicy.direction(event.keyCode, event.scanCode, fromLocalKeypad))) return
+        // Locked in a pocket: only volume and a headphone remote get through.
+        if (fromLocalKeypad && PocketLock.locked &&
+            LocalVolumeKeyPolicy.direction(event.keyCode, event.scanCode, true) == null
+        ) return logRejected(context, "pocket_lock", source, event)
         val preferences = (context.applicationContext as? Y2Application)?.container?.preferences?.snapshot()
         val serviceRequest = MediaButtonPolicy.serviceRequest(
             keyCode = event.keyCode,

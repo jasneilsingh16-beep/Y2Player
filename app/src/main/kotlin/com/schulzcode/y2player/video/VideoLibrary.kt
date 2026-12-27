@@ -255,6 +255,26 @@ class VideoResumeStore(context: Context) {
         }.commit()
     }
 
+    /** Every place and watched mark, one a line, for the backup on the card. */
+    fun export(): String = preferences.all.entries.mapNotNull { (key, value) ->
+        when (value) {
+            is Long -> "L\t$key\t$value"
+            is Boolean -> "B\t$key\t$value"
+            else -> null
+        }
+    }.joinToString("\n")
+
+    fun restore(saved: String) {
+        preferences.edit().apply {
+            saved.lineSequence().forEach { line ->
+                val parts = line.split('\t')
+                if (parts.size != 3) return@forEach
+                if (parts[0] == "L") parts[2].toLongOrNull()?.let { putLong(parts[1], it) }
+                else if (parts[0] == "B") putBoolean(parts[1], parts[2] == "true")
+            }
+        }.commit()
+    }
+
     /** The most recently left video that still has a position to resume. */
     fun lastWatched(): String? = runCatching {
         preferences.all.entries

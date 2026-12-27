@@ -60,6 +60,10 @@ import com.schulzcode.y2player.settings.SystemHapticsController
 import com.schulzcode.y2player.settings.UiSoundEffectsController
 import com.schulzcode.y2player.storage.StorageMonitor
 import com.schulzcode.y2player.storage.Y2StoragePaths
+import com.schulzcode.y2player.core.state.KirtanShuffle
+import com.schulzcode.y2player.core.state.ShabadIndex
+import com.schulzcode.y2player.core.state.SleepPicker
+import com.schulzcode.y2player.input.PocketLock
 import com.schulzcode.y2player.video.VideoActivity
 import com.schulzcode.y2player.video.VideoLibrary
 import com.schulzcode.y2player.video.VideoResumeStore
@@ -142,10 +146,13 @@ class MainActivity : Activity() {
     }
 
     private var lastBedtime = false
+    private lateinit var lock: PocketLockView
+    private fun lockPalette() = Y2Palette.of(store.state.preferences.skinId == "classic-light", ScreenContent.isBedtime(store.state))
+    private val refreshLockRunnable = Runnable { lock.refresh(lockPalette()) }
 
     private val stateListener = AppStore.StateListener { state ->
         playerView.render(state)
-        val bedtime = state.preferences.skinId == "classic-light" && ScreenContent.isBedtime(state)
+        val bedtime = ScreenContent.isBedtime(state)
         if (bedtime != lastBedtime) {
             lastBedtime = bedtime
             displayController.capForBedtime(bedtime)
@@ -279,7 +286,9 @@ class MainActivity : Activity() {
             restorePlayedEpisodes = { keys ->
                 com.schulzcode.y2player.library.PlayedEpisodeStore(applicationContext).set(keys, true)
                 libraryRepository.refreshAudiobookProgress()
-            }
+            },
+            videoProgress = { VideoResumeStore(applicationContext).export() },
+            restoreVideoProgress = { VideoResumeStore(applicationContext).restore(it) }
         )
         safeModeManager = container.safeModeManager
         val startupSafeMode = safeModeManager.beginUiStartup()
@@ -301,6 +310,8 @@ class MainActivity : Activity() {
         playerView = Y2PlayerView(this, { action -> store.dispatch(action) }, container.artworkLoader)
         playerView.isSoundEffectsEnabled = preferences.snapshot().uiSoundEffectsEnabled
         setContentView(playerView)
+        lock = PocketLockView.attach(this)
+        loadShabads()
         screenReceiverRegistered = runCatching {
             registerReceiver(
                 screenStateReceiver,
@@ -388,6 +399,10 @@ class MainActivity : Activity() {
         backgroundExecutor.execute { controller.apply(uiSounds) }
         hapticController.setLevel(currentPreferences.hapticLevel)
         playerView.setTextAnimationsVisible(true)
+        lock.refresh(lockPalette())
+        // The news of the screen coming on can land just after this.
+        mainHandler.postDelayed(refreshLockRunnable, 300)
+        if (store.state.shabads.isEmpty) loadShabads()
         (store.state.currentScreen as? Screen.Videos)?.let { loadVideos(it.path) }
         // Coming back from a video changes what Continue offers.
         refreshVideoProgress()
@@ -511,6 +526,7 @@ class MainActivity : Activity() {
             if (event.action == KeyEvent.ACTION_DOWN) {
                 val direction = remappedVolumeDirection
                     ?: if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP) 1 else -1
+                playbackBinder?.userActive()
                 handleEffect(AppEffect.AdjustVolume(direction))
             }
             return true
@@ -522,6 +538,7 @@ class MainActivity : Activity() {
             handleEffect(AppEffect.EnterSafeMode)
             return true
         }
+        if (lock.handle(event, lockPalette())) return true
         if (!HardwareKeyGate.accept(event, HardwareKeyGate.Source.ACTIVITY)) return true
         if (BuildConfig.DEBUG) InputProbe.log("ACTIVITY", event)
         return if (inputController.handle(event)) true else super.dispatchKeyEvent(event)
@@ -529,7 +546,7 @@ class MainActivity : Activity() {
 
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onBackPressed() {
-        if (inputAllowed(KeyEvent.KEYCODE_BACK)) dispatchInput(AppAction.Back)
+        if (inputAllowed(KeyEvent.KEYCODE_BACK) && !PocketLock.locked) dispatchInput(AppAction.Back)
     }
 
     private fun handleEffect(effect: AppEffect) {
@@ -573,6 +590,19 @@ class MainActivity : Activity() {
                     binder.playCollectionShuffled(tracks.map { track -> track.id })
                 }
             }
+            AppEffect.ShuffleKirtan -> {
+                val database = (application as Y2Application).container.database
+                val state = store.state
+                backgroundExecutor.execute {
+                    val heard = runCatching { database.loadLastPlayed() }.getOrDefault(emptyMap())
+                    val ids = KirtanShuffle.pool(state, heard, System.currentTimeMillis())
+                    mainHandler.post {
+                        if (destroyed) return@post
+                        if (ids.isEmpty()) showMessage("No kirtan found") else requirePlayback { it.playCollectionShuffled(ids) }
+                    }
+                }
+            }
+            AppEffect.PickForSleep -> pickForSleep()
             is AppEffect.ToggleFavorite -> { libraryRepository.toggleFavorite(effect.trackId); showMessage("Favourite updated") }
             AppEffect.CreatePlaylist -> { libraryRepository.createPlaylist(); showMessage("Playlist created") }
             is AppEffect.CreatePlaylistWithTrack -> { libraryRepository.createPlaylistWithTrack(effect.trackId); showMessage("Playlist created") }
@@ -816,26 +846,16 @@ class MainActivity : Activity() {
                 else resume.setWatched(effect.path, effect.watched)
             }
             AppEffect.OpenShabad -> startActivity(Intent(this, com.schulzcode.y2player.gurbani.ShabadActivity::class.java))
-            is AppEffect.PlayVideo -> {
-                // One output at a time: music pauses and stays exactly where it was.
-                // A running sleep timer moves to the video and comes back afterwards.
-                var sleepRemainingMs = 0L
-                playbackBinder?.let { binder ->
-                    val snapshot = binder.snapshot()
-                    if (snapshot.status == PlaybackStatus.PLAYING || snapshot.status == PlaybackStatus.PREPARING) binder.togglePlayback()
-                    val deadline = snapshot.sleepTimerDeadlineElapsedMs
-                    if (snapshot.sleepTimerMode == SleepTimerMode.MINUTES && deadline != null) {
-                        sleepRemainingMs = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
-                        binder.setSleepTimer(SleepTimerMode.OFF, null)
-                    }
-                }
-                runCatching {
-                    @Suppress("DEPRECATION")
-                    startActivityForResult(
-                        VideoActivity.intent(this, effect.path, effect.folderVideos, sleepRemainingMs),
-                        VIDEO_REQUEST
-                    )
-                }.onFailure { showMessage("Videos could not open") }
+            is AppEffect.SetVideosUnwatchedFrom -> {
+                val resume = VideoResumeStore(applicationContext)
+                val file = java.io.File(effect.path)
+                VideoLibrary.siblings(file).dropWhile { it != file.absolutePath }.forEach { resume.setWatched(it, false) }
+            }
+            is AppEffect.PlayVideo -> openVideo(effect.path, effect.folderVideos, forSleep = false)
+            AppEffect.ToggleNightTimer -> applyPlaybackPreferences(preferences.toggleNightTimer())
+            AppEffect.TogglePocketLock -> {
+                PocketLock.release()
+                applyPlaybackPreferences(preferences.togglePocketLock())
             }
             AppEffect.Toggle24HourClock -> applyPlaybackPreferences(preferences.toggle24HourClock())
             AppEffect.ToggleStatusClock -> applyPlaybackPreferences(preferences.toggleStatusClock())
@@ -852,12 +872,91 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun openVideo(path: String, folderVideos: List<String>, forSleep: Boolean) {
+        // One output at a time: music pauses and stays exactly where it was.
+        // A running sleep timer moves to the video and comes back afterwards.
+        var sleepRemainingMs = 0L
+        playbackBinder?.let { binder ->
+            val snapshot = binder.snapshot()
+            if (snapshot.status == PlaybackStatus.PLAYING || snapshot.status == PlaybackStatus.PREPARING) binder.togglePlayback()
+            val deadline = snapshot.sleepTimerDeadlineElapsedMs
+            if (snapshot.sleepTimerMode == SleepTimerMode.MINUTES && deadline != null) {
+                // The night timer starts itself in the video; only a chosen one moves over.
+                if (!binder.isNightTimer && !forSleep) sleepRemainingMs = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                binder.handOverSleepTimer()
+            }
+        }
+        runCatching {
+            @Suppress("DEPRECATION")
+            startActivityForResult(
+                VideoActivity.intent(this, path, folderVideos, sleepRemainingMs, forSleep),
+                VIDEO_REQUEST
+            )
+        }.onFailure { showMessage("Videos could not open") }
+    }
+
+    /** One thing at random to fall asleep to; pressing For Sleep again draws another. */
+    private fun pickForSleep() {
+        val state = store.state
+        val resume = VideoResumeStore(applicationContext)
+        val memory = getSharedPreferences("sleep_picker", Context.MODE_PRIVATE)
+        backgroundExecutor.execute {
+            val files = runCatching { sleepVideos(resume) }.getOrDefault(emptyList())
+            val pools = SleepPicker.videoPools(files) + SleepPicker.talkPool(state)
+            val recent = memory.getString("recent", "").orEmpty().split('\n').filter(String::isNotEmpty)
+            val pick = SleepPicker.draw(pools, recent)
+            if (pick != null) memory.edit().putString("recent", (listOf(pick.id) + recent).take(SLEEP_MEMORY).joinToString("\n")).apply()
+            mainHandler.post {
+                if (destroyed) return@post
+                when (pick) {
+                    null -> showMessage("Nothing to pick from yet")
+                    is SleepPicker.Pick.Video -> openVideo(pick.path, pick.playlist, forSleep = true)
+                    is SleepPicker.Pick.Talk -> requirePlayback {
+                        it.playCollection(pick.trackIds, pick.startIndex)
+                        it.startNightTimer()
+                        showMessage(listOfNotNull("For sleep: ${pick.title}", pick.detail).joinToString(" · "))
+                    }
+                }
+            }
+        }
+    }
+
+    private fun sleepVideos(resume: VideoResumeStore): List<SleepPicker.VideoFile> {
+        val started = resume.inProgress(limit = Int.MAX_VALUE).associateBy { it.path }
+        return Y2StoragePaths.availableRoots().mapNotNull { VideoLibrary.videoRoot(it.directory) }.flatMap { root ->
+            VideoLibrary.videosIn(root).map { path ->
+                SleepPicker.VideoFile(
+                    path.removePrefix(root.absolutePath).trimStart('/'), path,
+                    started[path]?.positionMs ?: 0L, started[path]?.updatedAt ?: 0L, resume.isWatched(path)
+                )
+            }
+        }
+    }
+
+    private var shabadsLoading = false
+
+    /** Read off the UI thread and away from its worker: a couple of seconds on this processor. */
+    private fun loadShabads() {
+        if (shabadsLoading) return
+        shabadsLoading = true
+        Thread({
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            val root = Y2StoragePaths.roots.firstOrNull { it.id == ShabadIndex.CARD && Y2StoragePaths.isAvailable(it) }
+            val index = root?.let { com.schulzcode.y2player.gurbani.ShabadIndexLoader.load(java.io.File(it.directory, com.schulzcode.y2player.gurbani.GurbaniText.RELATIVE_PATH)) }
+            mainHandler.post {
+                shabadsLoading = false
+                if (!destroyed && index != null) store.dispatch(AppAction.ShabadsLoaded(index))
+            }
+        }, "y2-shabads").apply { isDaemon = true }.start()
+    }
+
     private fun dispatchInput(action: AppAction) {
         val wheel = action is AppAction.WheelMoved || action is AppAction.AlphabetMoved
         val adjustsNowPlayingVolume = action is AppAction.WheelMoved &&
             store.state.currentScreen == Screen.NowPlaying && store.state.selectedIndex == 0
         if (wheel) playerView.onNavigationInput()
         val accepted = playerView.handleSkinInput(action) || store.dispatch(action)
+        playbackBinder?.userActive()
         if (action is AppAction.AlphabetMoved) {
             mainHandler.removeCallbacks(endAlphabetScrubRunnable)
             if (store.state.alphabetScrub != null) {
@@ -1178,6 +1277,8 @@ class MainActivity : Activity() {
         private const val WHEEL_LOG_WINDOW_MS = 1_000L
         private const val ALPHABET_SCRUB_TIMEOUT_MS = 420L
         private const val STARTUP_STABLE_DELAY_MS = 10_000L
+        /** Picks for sleep not drawn again until this many others have been. */
+        private const val SLEEP_MEMORY = 12
         private const val VIDEO_REQUEST = 41
     }
 }

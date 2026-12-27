@@ -618,6 +618,11 @@ class LibraryDatabase(private val appContext: Context) : SQLiteOpenHelper(
         writableDatabase.delete(AudiobookProgressTable.NAME, "folder_key = ?", arrayOf(folderKey))
     }
 
+    /** Every track's last play, for leaving out what was heard lately. */
+    fun loadLastPlayed(): Map<Long, Long> = readableDatabase.query(
+        "recently_played", arrayOf("track_id", "last_played"), null, null, null, null, null
+    ).use { cursor -> buildMap { while (cursor.moveToNext()) put(cursor.getLong(0), cursor.getLong(1)) } }
+
     fun loadRecentlyPlayedIds(limit: Int = 100): List<Long> = readableDatabase.query(
         "recently_played", arrayOf("track_id"), null, null, null, null, "last_played DESC", limit.toString()
     ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getLong(0)) } }

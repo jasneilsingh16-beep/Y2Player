@@ -1228,7 +1228,7 @@ class AppReducerTest {
 
     @Test fun wakeTimeEndsBedtimeAndIsChosenFromBedtime() {
         val bedtime = AppState(screenStack = listOf(ScreenEntry(Screen.Settings), ScreenEntry(Screen.Bedtime)))
-        val wakeRow = ScreenContent.rows(bedtime).filterIsInstance<ScreenRow.Action>().last()
+        val wakeRow = ScreenContent.rows(bedtime).filterIsInstance<ScreenRow.Action>().single { it.key == ScreenContent.WAKE_TIME_KEY }
         assertEquals("Wake Time", wakeRow.title)
         assertEquals("6 am", wakeRow.subtitle)
         val list = AppReducer.reduce(selectKey(bedtime, ScreenContent.WAKE_TIME_KEY), AppAction.Confirm).state

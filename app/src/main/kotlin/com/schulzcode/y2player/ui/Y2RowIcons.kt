@@ -60,12 +60,15 @@ object Y2RowIcons {
         "music_folders" -> Y2Icon.FOLDER
         "enhance" -> Y2Icon.SLIDERS
         "video_opt_play", "video_opt_restart" -> Y2Icon.PLAY
-        "video_opt_watched", "video_opt_unwatched" -> Y2Icon.REFRESH
+        "video_opt_watched", "video_opt_unwatched", "video_opt_unwatched_on" -> Y2Icon.REFRESH
         "audiobooks" -> Y2Icon.BOOK
         "videos" -> Y2Icon.VIDEO
         "fm_radio", "show_fm_radio" -> Y2Icon.SPEAKER
         "now_playing" -> Y2Icon.PLAYING
         "continue" -> Y2Icon.PLAY
+        "kirtan" -> Y2Icon.SHUFFLE
+        "for_sleep", "night_timer" -> Y2Icon.MOON
+        "pocket_lock" -> Y2Icon.SLIDERS
         "np_volume" -> Y2Icon.VOLUME
         "bedtime" -> Y2Icon.MOON
         "settings" -> Y2Icon.SETTINGS
@@ -183,6 +186,7 @@ object Y2RowIcons {
         key.startsWith("video_continue:") -> Y2Icon.PLAYING
         key.startsWith("nitnem:") -> Y2Icon.PLAYLIST
         key.startsWith("bedtime:") -> Y2Icon.MOON
+        key.startsWith("same_shabad:") -> Y2Icon.ARTIST
         key == "wake_time" || key.startsWith("wake:") -> Y2Icon.TIMER
         key.startsWith("talk_collection:") -> Y2Icon.FOLDER
         key.startsWith("talk_resume:") -> Y2Icon.PLAY

@@ -15,7 +15,10 @@ class UserDataBackupManager(
     private val rootsProvider: () -> List<StorageRoot>,
     /** Episodes heard to the end, carried in the backup so a reflash keeps them. */
     private val playedEpisodes: () -> Set<String> = { emptySet() },
-    private val restorePlayedEpisodes: (Set<String>) -> Unit = {}
+    private val restorePlayedEpisodes: (Set<String>) -> Unit = {},
+    /** Where each video was left and which are watched. */
+    private val videoProgress: () -> String = { "" },
+    private val restoreVideoProgress: (String) -> Unit = {}
 ) {
     interface HistoryStore {
         fun records(): List<String>
@@ -55,6 +58,7 @@ class UserDataBackupManager(
             createdAtUtcMs = nowUtcMs,
             settings = PreferenceBackup.encode(preferences.snapshot()) +
                 (PLAYED_EPISODES_KEY to playedEpisodes().joinToString("\n")) +
+                (VIDEO_PROGRESS_KEY to videoProgress()) +
                 // Android keeps the zone with the system, which an install resets to GMT.
                 (TIME_ZONE_KEY to java.util.TimeZone.getDefault().id),
             userData = userData,
@@ -98,11 +102,13 @@ class UserDataBackupManager(
         current.settings[PLAYED_EPISODES_KEY]?.let { joined ->
             runCatching { restorePlayedEpisodes(joined.split('\n').filter { it.isNotBlank() }.toSet()) }
         }
+        current.settings[VIDEO_PROGRESS_KEY]?.takeIf { it.isNotBlank() }?.let { runCatching { restoreVideoProgress(it) } }
         ImportResult(resolved.restoredReferences, resolved.unresolvedReferences)
     }
 
     companion object {
         private const val PLAYED_EPISODES_KEY = "played_episodes"
+        private const val VIDEO_PROGRESS_KEY = "video_progress"
         const val TIME_ZONE_KEY = "system_time_zone"
         const val AUTO_FILE_NAME = "Y2Player-auto.y2backup"
     }

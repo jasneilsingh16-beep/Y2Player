@@ -151,7 +151,7 @@ class TalksAndHomeTest {
         val card = AppReducer.reduce(videos, AppAction.ConfirmLong).state
         assertEquals(Screen.VideoOptions(path, "Film", isFolder = false), card.currentScreen)
         val rows = ScreenContent.rows(card).map { it as ScreenRow.Action }
-        assertEquals(listOf("Play", "Mark as Unwatched"), rows.map { it.title })
+        assertEquals(listOf("Play", "Mark as Unwatched", "Unwatched from Here On"), rows.map { it.title })
         val marked = AppReducer.reduce(card.copy(screenStack = card.screenStack.dropLast(1) +
             card.currentEntry.copy(selectedIndex = 1)), AppAction.Confirm)
         assertEquals(AppEffect.SetVideoWatched(path, watched = false, folder = false), marked.effects.first())
@@ -231,7 +231,7 @@ class TalksAndHomeTest {
 
     @Test fun `the pane under Search explains how to type`() {
         val pane = HomePane.of(AppState(), ScreenRow.Action("Search", null, "search")) as HomePane.Collection
-        assertEquals("Type with the wheel, then Centre", pane.lines.single().text)
+        assertEquals(listOf("Type how it sounds: spelling is forgiven", "Or a tuk's first letters, one a word: MMGAN"), pane.lines.map { it.text })
         assertNull(HomePane.of(AppState(), null))
     }
 

@@ -49,6 +49,18 @@ internal sealed interface HomePane {
                 key == ScreenContent.NOW_PLAYING_KEY -> nowPlaying(state)
                 key == ScreenContent.CONTINUE_KEY -> continuePane(state)
                 key == "favorites" -> favourites(state)
+                key == ScreenContent.KIRTAN_KEY -> Collection(
+                    "Kirtan", "Whatever comes, comes", emptyList(),
+                    listOf(Line("Nothing you have heard in the last ${KirtanShuffle.REST_DAYS} days")), "Centre starts it"
+                )
+                key == ScreenContent.FOR_SLEEP_KEY -> Collection(
+                    "For Sleep", "A film, show or talk, picked for you", emptyList(),
+                    listOf(
+                        Line("A show carries on where you left it"),
+                        Line("Stops ${NightRules.TIMER_MINUTES} min after your last press")
+                    ),
+                    "Centre picks one"
+                )
                 key.startsWith(ScreenContent.NITNEM_KEY) -> nitnem(state)
                 key == "music" -> music(state)
                 key == "audiobooks" -> talks(state)
@@ -62,7 +74,10 @@ internal sealed interface HomePane {
                 )
                 key == "search" -> Collection(
                     "Search", "Songs, talks, albums and playlists", emptyList(),
-                    listOf(Line("Type with the wheel, then Centre")), null
+                    listOf(
+                        Line("Type how it sounds: spelling is forgiven"),
+                        Line("Or a tuk's first letters, one a word: MMGAN")
+                    ), null
                 )
                 key == "fm_radio" -> Collection("FM Radio", "The built-in tuner", emptyList(), emptyList(), null)
                 key == "settings" -> Collection(

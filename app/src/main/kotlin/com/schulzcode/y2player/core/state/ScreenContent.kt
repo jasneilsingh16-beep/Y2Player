@@ -186,6 +186,7 @@ object ScreenContent {
         Screen.Diagnostics -> "Diagnostics"
         Screen.Reset -> "Reset"
         Screen.About -> "About"
+        is Screen.SameShabad -> "Same Shabad"
     }
 
     @Synchronized
@@ -194,7 +195,7 @@ object ScreenContent {
         val key = LargeRowsKey(
             screen = state.currentScreen,
             contentRevision = contentRevision(state),
-            indexIdentity = System.identityHashCode(state.library.index),
+            indexIdentity = System.identityHashCode(state.library.index) * 31 + System.identityHashCode(state.shabads),
             sortOrder = state.preferences.sortOrder,
             albumSortOrder = state.preferences.albumSortOrder,
             yearSortOrder = state.preferences.yearSortOrder,
@@ -254,6 +255,8 @@ object ScreenContent {
         is Screen.TrackOptions -> trackOptionRows(state, screen)
         is Screen.TrackBrowse -> trackBrowseRows(state, screen.trackId)
         is Screen.TrackDetails -> trackDetailRows(state, screen.trackId)
+        is Screen.SameShabad -> state.library.byId[screen.trackId]
+            ?.let { state.shabads.others(state.library, it) }.orEmpty().map(ScreenRow::TrackRow)
         is Screen.AddToPlaylist -> addToPlaylistRows(state)
         is Screen.CollectionOptions -> collectionOptionRows(screen)
         is Screen.MultiSelect -> multiSelectRows(state, screen)
@@ -366,6 +369,11 @@ object ScreenContent {
         TalksContent.continueItems(state).firstOrNull()?.let { first ->
             add(ScreenRow.Action("Continue", continueSummary(first), CONTINUE_KEY, progress = continueProgress(first)))
         }
+        val hasRecordings = state.library.availableTracks.isNotEmpty()
+        if (hasRecordings) add(ScreenRow.Action("Kirtan", null, KIRTAN_KEY))
+        // For Sleep comes up to the top at night, when it is wanted.
+        val night = isBedtime(state)
+        if (hasRecordings && night) add(ScreenRow.Action("For Sleep", null, FOR_SLEEP_KEY))
         add(ScreenRow.Action("Favourites", state.library.favoriteMusicTracks.size.takeIf { it > 0 }?.let(::countLabel), "favorites"))
         nitnemPlaylist(state)?.let { playlist ->
             add(ScreenRow.Action("Nitnem", nitnemSummary(state, playlist), NITNEM_KEY + playlist.id))
@@ -373,6 +381,7 @@ object ScreenContent {
         add(ScreenRow.Action("Music", null, "music"))
         add(ScreenRow.Action("Talks & Podcasts", audiobookMenuSubtitle(state), "audiobooks"))
         add(ScreenRow.Action("Videos", state.videos.inProgress.size.takeIf { it > 0 }?.let { "$it in progress" }, "videos"))
+        if (hasRecordings && !night) add(ScreenRow.Action("For Sleep", null, FOR_SLEEP_KEY))
         if (state.preferences.showFmRadio) {
             add(ScreenRow.Action("FM Radio", null, "fm_radio"))
         }
@@ -495,7 +504,8 @@ object ScreenContent {
             ScreenRow.Action(if (started) "Resume" else "Play", null, VIDEO_OPT_PLAY),
             if (started) ScreenRow.Action("Play from Start", null, VIDEO_OPT_RESTART) else null,
             if (started || watched) ScreenRow.Action("Mark as Unwatched", "Forgets where you were", VIDEO_OPT_UNWATCHED)
-            else ScreenRow.Action("Mark as Watched", null, VIDEO_OPT_WATCHED)
+            else ScreenRow.Action("Mark as Watched", null, VIDEO_OPT_WATCHED),
+            ScreenRow.Action("Unwatched from Here On", "This and every later one", VIDEO_OPT_UNWATCHED_ON)
         )
     }
 
@@ -503,6 +513,7 @@ object ScreenContent {
     const val VIDEO_OPT_RESTART = "video_opt_restart"
     const val VIDEO_OPT_WATCHED = "video_opt_watched"
     const val VIDEO_OPT_UNWATCHED = "video_opt_unwatched"
+    const val VIDEO_OPT_UNWATCHED_ON = "video_opt_unwatched_on"
 
     private fun videoCountLabel(count: Int): String = if (count == 1) "1 video" else "$count videos"
 
@@ -514,7 +525,7 @@ object ScreenContent {
 
     internal fun searchResults(state: AppState): List<DeviceSearchResult> {
         val screen = state.currentScreen as? Screen.Search ?: return emptyList()
-        return DeviceSearch.find(state.library, screen.query)
+        return DeviceSearch.find(state.library, screen.query, state.shabads)
     }
 
     private fun searchRows(state: AppState): List<ScreenRow> = searchResults(state).mapIndexed { index, result ->
@@ -814,6 +825,7 @@ object ScreenContent {
             screen.sourcePlaylistId?.let { playlistId ->
                 add(ScreenRow.Action("Remove from Playlist", null, "track_remove_playlist:$playlistId:$trackId"))
             }
+            sameShabadRow(state, track)?.let(::add)
             if (!track.isAudiobookChapter) {
                 add(ScreenRow.Action("Go to ${track.primaryArtist}", null, "track_artist:$trackId"))
                 add(ScreenRow.Action("Go to Album", track.displayAlbum, "track_album:$trackId"))
@@ -837,6 +849,13 @@ object ScreenContent {
             else ScreenRow.Action("Mark as Played", null, "$EPISODE_PLAYED_KEY${track.id}"),
             ScreenRow.Action("Unplayed from Here On", "This and every later episode", "$EPISODE_UNPLAYED_ON_KEY${track.id}")
         )
+    }
+
+    /** Only when the card holds the same shabad by someone else. */
+    private fun sameShabadRow(state: AppState, track: Track): ScreenRow.Action? {
+        val count = state.shabads.others(state.library, track).size
+        if (count == 0) return null
+        return ScreenRow.Action("Same Shabad", if (count == 1) "1 other recording" else "$count other recordings", SAME_SHABAD_KEY + track.id)
     }
 
     fun episodeKey(track: Track): String = track.volumeId + "|" + track.relativePath
@@ -962,6 +981,7 @@ object ScreenContent {
             val folderKey = track.audiobookFolderKey
             // Gurbani first: what is being sung, in Gurmukhi with its English.
             add(ScreenRow.Action("Shabad", "Gurmukhi and English", SHABAD_KEY))
+            sameShabadRow(state, track)?.let(::add)
             if (folderKey != null) add(ScreenRow.Action("Episodes", track.displayAlbum, "np_audiobook_chapters:$folderKey"))
             add(ScreenRow.Action("Enhance", enhanceSummary(state), ENHANCE_KEY))
             add(queue)
@@ -1178,6 +1198,10 @@ object ScreenContent {
         "Wake Time",
         ClockPresentation.hourLabel(state.preferences.bedtimeEndHour, state.preferences.use24HourClock),
         WAKE_TIME_KEY
+    ) + ScreenRow.Action(
+        "Night Timer",
+        if (state.preferences.nightTimer) "On · stops ${NightRules.TIMER_MINUTES} min after your last press" else "Off",
+        NIGHT_TIMER_KEY
     )
 
     private fun wakeRows(state: AppState): List<ScreenRow> = com.schulzcode.y2player.settings.AppPreferences.WAKE_LEVELS.map { hour ->
@@ -1544,6 +1568,11 @@ object ScreenContent {
 
     private fun controlsRows(state: AppState): List<ScreenRow> = buildList {
         add(ScreenRow.Action("Seeking", seekingSummary(state), "playback_seeking"))
+        add(ScreenRow.Action(
+            "Pocket Lock",
+            if (state.preferences.pocketLock) "On · hold Centre to unlock" else "Off · buttons work as soon as the screen is on",
+            POCKET_LOCK_KEY
+        ))
         add(ScreenRow.Action("FM Radio on Home", if (state.preferences.showFmRadio) "Shown" else "Hidden", "show_fm_radio"))
         if (state.device.hapticsAvailable) {
             add(ScreenRow.Action("Haptics", hapticLabel(state.preferences.hapticLevel), "haptics"))
@@ -2084,6 +2113,11 @@ object ScreenContent {
     const val VIDEO_CONTINUE_KEY = "video_continue:"
     const val NOW_PLAYING_KEY = "now_playing"
     const val CONTINUE_KEY = "continue"
+    const val KIRTAN_KEY = "kirtan"
+    const val FOR_SLEEP_KEY = "for_sleep"
+    const val NIGHT_TIMER_KEY = "night_timer"
+    const val POCKET_LOCK_KEY = "pocket_lock"
+    const val SAME_SHABAD_KEY = "same_shabad:"
     const val NP_VOLUME_KEY = "np_volume"
     const val NITNEM_KEY = "nitnem:"
     const val MAIN_SLEEP_TIMER_KEY = "main_sleep_timer"

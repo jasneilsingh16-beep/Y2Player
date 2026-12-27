@@ -48,6 +48,7 @@ sealed interface AppAction {
     data class VideosLoaded(val path: String?, val items: List<VideoItem>) : AppAction
     data class ClockChanged(val clock: ClockState) : AppAction
     data class VideoProgressLoaded(val items: List<VideoProgress>) : AppAction
+    data class ShabadsLoaded(val index: ShabadIndex) : AppAction
     /** Holding Play/Pause: the sleep timer, from any screen. */
     data object ShowSleepTimer : AppAction
 }
@@ -85,6 +86,10 @@ sealed interface AppEffect {
     data class SeekBy(val deltaMs: Long) : AppEffect
     data object RequestLibraryScan : AppEffect
     data object ShuffleAll : AppEffect
+    /** Kirtan not heard in the last month, shuffled; banis left out. */
+    data object ShuffleKirtan : AppEffect
+    /** One film, show or talk drawn at random, with the night timer on. */
+    data object PickForSleep : AppEffect
     data class ToggleFavorite(val trackId: Long) : AppEffect
     data object CreatePlaylist : AppEffect
     data class CreatePlaylistWithTrack(val trackId: Long) : AppEffect
@@ -113,6 +118,8 @@ sealed interface AppEffect {
     data object ToggleStatusClock : AppEffect
     data class SetBedtime(val startHour: Int) : AppEffect
     data class SetWakeTime(val hour: Int) : AppEffect
+    data object ToggleNightTimer : AppEffect
+    data object TogglePocketLock : AppEffect
     /** Month is 1–12. Applied in the device's current time zone. */
     data class SetDateTime(val year: Int, val month: Int, val day: Int, val hour: Int, val minute: Int) : AppEffect
     data class SetTimeZone(val id: String) : AppEffect
@@ -171,6 +178,8 @@ sealed interface AppEffect {
     data object RefreshVideoProgress : AppEffect
     /** Marks a video, or every video in a folder, watched or not; unwatched forgets the place too. */
     data class SetVideoWatched(val path: String, val watched: Boolean, val folder: Boolean) : AppEffect
+    /** This video and every later one in its folder start fresh again. */
+    data class SetVideosUnwatchedFrom(val path: String) : AppEffect
     data class PlayVideo(val path: String, val folderVideos: List<String>) : AppEffect
     data object OpenShabad : AppEffect
 }
@@ -217,5 +226,6 @@ val AppAction.code: String get() = when (this) {
     is AppAction.VideosLoaded -> "videos_loaded"
     is AppAction.ClockChanged -> "clock_changed"
     is AppAction.VideoProgressLoaded -> "video_progress_loaded"
+    is AppAction.ShabadsLoaded -> "shabads_loaded"
     AppAction.ShowSleepTimer -> "show_sleep_timer"
 }

@@ -53,6 +53,8 @@ sealed interface Screen {
         val fromNowPlaying: Boolean = false
     ) : Screen
     data class TrackBrowse(val trackId: Long) : Screen
+    /** Every other recording of the shabad this track is. */
+    data class SameShabad(val trackId: Long) : Screen
     data class TrackDetails(val trackId: Long) : Screen
     data class AddToPlaylist(val trackId: Long) : Screen
     data class CollectionOptions(val title: String, val trackIds: List<Long>) : Screen
@@ -156,6 +158,7 @@ val Screen.code: String get() = when (this) {
     is Screen.TrackOptions -> "track_options"
     is Screen.TrackBrowse -> "track_browse"
     is Screen.TrackDetails -> "track_details"
+    is Screen.SameShabad -> "same_shabad"
     is Screen.AddToPlaylist -> "add_to_playlist"
     is Screen.CollectionOptions -> "collection_options"
     is Screen.MultiSelect -> "multi_select"

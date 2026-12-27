@@ -25,6 +25,7 @@ class AppPreferences(context: Context) {
     @Synchronized
     fun snapshot(): PlayerPreferencesState = cached ?: run {
         migrateVolumeCurve()
+        migrateLook()
         readSnapshot().also { cached = it }
     }
 
@@ -56,6 +57,22 @@ class AppPreferences(context: Context) {
             .putInt(KEY_VOLUME_LEVEL, VolumeCurve.clampLevel(level))
             .putInt(KEY_VOLUME_CURVE, VolumeCurve.CURVE_VERSION)
             .commit()
+    }
+
+    /**
+     * Once: white by day becomes the look, for a new player and for one still on the
+     * old dark default. Dark chosen again afterwards is kept.
+     */
+    private fun migrateLook() {
+        if (integer(KEY_LOOK_VERSION, 0) >= LOOK_VERSION) return
+        val skin = string(KEY_SKIN_ID, null)
+        preferences.edit().apply {
+            if (skin == null || skin == "classic") {
+                putString(KEY_SKIN_ID, "classic-light")
+                putBoolean(KEY_LIGHT_THEME, true)
+            }
+            putInt(KEY_LOOK_VERSION, LOOK_VERSION)
+        }.commit()
     }
 
     private fun readSnapshot(): PlayerPreferencesState = PlayerPreferencesState(
@@ -99,7 +116,9 @@ class AppPreferences(context: Context) {
         loudnessGainMb = integer(KEY_LOUDNESS_GAIN, 0).coerceIn(0, 300),
         balance = AudioBalance.clamp(integer(KEY_BALANCE, AudioBalance.CENTRE)),
         bedtimeStartHour = integer(KEY_BEDTIME_START, -1).takeIf { it in BEDTIME_LEVELS } ?: -1,
-        bedtimeEndHour = integer(KEY_BEDTIME_END, 6).takeIf { it in WAKE_LEVELS } ?: 6
+        bedtimeEndHour = integer(KEY_BEDTIME_END, 6).takeIf { it in WAKE_LEVELS } ?: 6,
+        nightTimer = boolean(KEY_NIGHT_TIMER, true),
+        pocketLock = boolean(KEY_POCKET_LOCK, true)
     )
 
     fun toggleUiSoundEffects() = updateBoolean(KEY_UI_SOUND_EFFECTS, !snapshot().uiSoundEffectsEnabled)
@@ -112,6 +131,8 @@ class AppPreferences(context: Context) {
     fun toggleStatusClock() = updateBoolean(KEY_STATUS_CLOCK, !snapshot().showStatusClock)
     fun setBedtime(startHour: Int) = commit { putInt(KEY_BEDTIME_START, startHour.takeIf { it in BEDTIME_LEVELS } ?: -1) }
     fun setWakeTime(hour: Int) = commit { putInt(KEY_BEDTIME_END, hour.takeIf { it in WAKE_LEVELS } ?: 6) }
+    fun toggleNightTimer() = updateBoolean(KEY_NIGHT_TIMER, !snapshot().nightTimer)
+    fun togglePocketLock() = updateBoolean(KEY_POCKET_LOCK, !snapshot().pocketLock)
     fun setSkin(id: String) = commit {
         require(com.schulzcode.y2player.skin.SkinIds.valid(id))
         putString(KEY_SKIN_ID, id)
@@ -246,6 +267,9 @@ class AppPreferences(context: Context) {
             putInt(KEY_BALANCE, value.balance)
             putInt(KEY_BEDTIME_START, value.bedtimeStartHour)
             putInt(KEY_BEDTIME_END, value.bedtimeEndHour)
+            putBoolean(KEY_NIGHT_TIMER, value.nightTimer)
+            putBoolean(KEY_POCKET_LOCK, value.pocketLock)
+            putInt(KEY_LOOK_VERSION, LOOK_VERSION)
         }.commit()
         if (committed) cached = value
         return committed
@@ -304,6 +328,11 @@ class AppPreferences(context: Context) {
         /** Wake times from 3 to 8 am; Amrit Vela starts early. */
         val WAKE_LEVELS = listOf(3, 4, 5, 6, 7, 8)
         private const val KEY_SKIN_ID = "skin_id"
+        private const val KEY_LOOK_VERSION = "look_version"
+        /** 1: white is the default look. */
+        const val LOOK_VERSION = 1
+        private const val KEY_NIGHT_TIMER = "night_timer"
+        private const val KEY_POCKET_LOCK = "pocket_lock"
         private const val KEY_LIGHT_THEME = "light_theme"
         private const val KEY_SCREEN_OFF_KEYS = "screen_off_keys"
         private const val KEY_SEEK_WHEN_LOCKED = "seek_when_locked"

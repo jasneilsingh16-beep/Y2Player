@@ -275,7 +275,7 @@ class Y2PlayerView(
         val oldState = state
         // The palette is settled first, so the card's backdrop is drawn in it.
         val light = newState.preferences.skinId == "classic-light"
-        val themeChanged = applyPalette(light, light && ScreenContent.isBedtime(newState)) ||
+        val themeChanged = applyPalette(light, ScreenContent.isBedtime(newState)) ||
             oldState.preferences.skinId != newState.preferences.skinId || oldState.skins.revision != newState.skins.revision
         // A card menu floats over a still image of the screen it was opened from.
         if (newState.currentScreen.isCardMenu() && !oldState.currentScreen.isCardMenu()) captureCardBackdrop()

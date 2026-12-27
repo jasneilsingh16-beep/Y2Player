@@ -47,14 +47,17 @@ internal object DeviceSearch {
         rankedOrder.compare(second, first)
     }
 
+    private const val SOUND_SCORE = 100
+    private const val LETTERS_SCORE = 200
+
     private var activeIndex: SearchIndex? = null
     private var indexBuildCount = 0
 
     @Synchronized
-    fun find(library: LibraryState, rawQuery: String): List<DeviceSearchResult> {
+    fun find(library: LibraryState, rawQuery: String, shabads: ShabadIndex = ShabadIndex.EMPTY): List<DeviceSearchResult> {
         val query = normalized(rawQuery)
         if (query.isEmpty()) return emptyList()
-        val index = activeIndex?.takeIf { it.matches(library) } ?: SearchIndex(library).also {
+        val index = activeIndex?.takeIf { it.matches(library, shabads) } ?: SearchIndex(library, shabads).also {
             activeIndex = it
             indexBuildCount++
         }
@@ -68,17 +71,17 @@ internal object DeviceSearch {
 
     internal fun indexBuildCountForTests(): Int = indexBuildCount
 
-    private class SearchIndex(library: LibraryState) {
+    private class SearchIndex(library: LibraryState, private val shabads: ShabadIndex) {
         private val libraryIndex = library.index
         private val playlists = library.playlists
-        private val entries = buildEntries(library)
+        private val entries = buildEntries(library, shabads)
         private val queryCache = object : LinkedHashMap<String, List<DeviceSearchResult>>(QUERY_CACHE_SIZE, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<DeviceSearchResult>>?): Boolean =
                 size > QUERY_CACHE_SIZE
         }
 
-        fun matches(library: LibraryState): Boolean =
-            library.index === libraryIndex && library.playlists === playlists
+        fun matches(library: LibraryState, shabads: ShabadIndex): Boolean =
+            shabads === this.shabads && library.index === libraryIndex && library.playlists === playlists
 
         fun results(query: String): List<DeviceSearchResult> = queryCache[query] ?: search(query).also {
             queryCache[query] = it
@@ -86,9 +89,15 @@ internal object DeviceSearch {
 
         private fun search(query: String): List<DeviceSearchResult> {
             val tokens = query.split(' ').filter(String::isNotEmpty)
+            val keys = tokens.map(SoundKey::of)
+            // One unspaced run of letters may be the first letter of each word of a tuk.
+            val byLetters = if (tokens.size == 1) shabads.shabadsWithLetters(ShabadIndex.typedLetters(query)) else emptySet()
             val best = PriorityQueue<RankedResult>(MAX_RESULTS, worstFirstOrder)
             entries.forEachIndexed { ordinal, entry ->
-                val score = score(tokens, entry.fields) ?: return@forEachIndexed
+                val score = score(tokens, entry.fields)
+                    ?: soundScore(tokens, keys, entry)
+                    ?: (if (entry.shabad != null && entry.shabad in byLetters) LETTERS_SCORE else null)
+                    ?: return@forEachIndexed
                 val result = RankedResult(entry.result(score), ordinal)
                 if (best.size < MAX_RESULTS) {
                     best.add(result)
@@ -105,12 +114,27 @@ internal object DeviceSearch {
 
     private class IndexedEntry(
         val fields: Array<String>,
+        val shabad: Int?,
         val result: (Int) -> DeviceSearchResult
-    )
+    ) {
+        /** Consonants of each word, made the first time a spelling does not match. */
+        val sounds: List<String> by lazy(LazyThreadSafetyMode.NONE) { fields.flatMap(SoundKey::ofField).distinct() }
+    }
 
-    private fun buildEntries(library: LibraryState): List<IndexedEntry> = buildList {
+    /** Every word matches as spelt or as it sounds; always ranked after what was spelt right. */
+    private fun soundScore(tokens: List<String>, keys: List<String>, entry: IndexedEntry): Int? {
+        // One consonant alone ("ji", "tu") sounds like half the library.
+        if (keys.all { it.length < 2 }) return null
+        tokens.forEachIndexed { index, token ->
+            if (!SoundKey.matches(keys[index], entry.sounds) && entry.fields.none { token in it }) return null
+        }
+        return SOUND_SCORE + tokens.size
+    }
+
+    private fun buildEntries(library: LibraryState, shabads: ShabadIndex): List<IndexedEntry> = buildList {
         library.availableTracks.forEach { track ->
-            add(entry(track.title, track.displayArtist, track.displayAlbum, track.fileName, track.genre, track.composer) {
+            add(entry(track.title, track.displayArtist, track.displayAlbum, track.fileName, track.genre, track.composer,
+                shabad = if (track.isAudiobookChapter) null else shabads.shabadOf(track)) {
                 DeviceSearchResult.TrackResult(track, it)
             })
         }
@@ -143,8 +167,8 @@ internal object DeviceSearch {
         }
     }
 
-    private fun entry(vararg fields: String?, result: (Int) -> DeviceSearchResult): IndexedEntry = IndexedEntry(
-        fields.mapNotNull { it?.takeIf(String::isNotBlank)?.let(::normalized) }.toTypedArray(), result
+    private fun entry(vararg fields: String?, shabad: Int? = null, result: (Int) -> DeviceSearchResult): IndexedEntry = IndexedEntry(
+        fields.mapNotNull { it?.takeIf(String::isNotBlank)?.let(::normalized) }.toTypedArray(), shabad, result
     )
 
     private fun score(tokens: List<String>, fields: Array<String>): Int? {

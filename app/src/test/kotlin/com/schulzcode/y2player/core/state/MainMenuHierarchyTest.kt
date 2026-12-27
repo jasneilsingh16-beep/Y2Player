@@ -62,7 +62,7 @@ class MainMenuHierarchyTest {
 
     @Test fun `FM is hidden from the main menu by default`() {
         assertEquals(
-            listOf("favorites", "music", "audiobooks", "videos", "search", "settings"),
+            listOf("kirtan", "favorites", "music", "audiobooks", "videos", "for_sleep", "search", "settings"),
             keys(AppState(library = library))
         )
     }
@@ -72,13 +72,13 @@ class MainMenuHierarchyTest {
             library = library,
             preferences = PlayerPreferencesState(showFmRadio = true)
         )
-        assertEquals(listOf("favorites", "music", "audiobooks", "videos", "fm_radio", "search", "settings"), keys(state))
+        assertEquals(listOf("kirtan", "favorites", "music", "audiobooks", "videos", "for_sleep", "fm_radio", "search", "settings"), keys(state))
     }
 
     @Test fun `a session leads with the playing track`() {
         val state = AppState(library = library, playback = playing)
         assertEquals(
-            listOf("now_playing", "favorites", "music", "audiobooks", "videos", "search", "settings"),
+            listOf("now_playing", "kirtan", "favorites", "music", "audiobooks", "videos", "for_sleep", "search", "settings"),
             keys(state)
         )
         assertEquals(Screen.NowPlaying, open(state, "now_playing").state.currentScreen)

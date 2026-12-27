@@ -30,6 +30,7 @@ import com.schulzcode.y2player.core.model.PlaybackSnapshot
 import com.schulzcode.y2player.core.model.PlaybackStatus
 import com.schulzcode.y2player.core.model.RepeatMode
 import com.schulzcode.y2player.core.model.SleepTimerMode
+import com.schulzcode.y2player.core.state.NightRules
 import com.schulzcode.y2player.core.model.Track
 import com.schulzcode.y2player.core.state.AppAction
 import com.schulzcode.y2player.core.state.DeviceState
@@ -185,8 +186,31 @@ class PlaybackService : Service(), PlaybackEngine.Listener, AudioFocusController
             afterQueueMutation()
         }
 
-        fun setSleepTimer(mode: SleepTimerMode, minutes: Int? = null) =
-            post { setSleepTimerInternal(mode, minutes) }
+        fun setSleepTimer(mode: SleepTimerMode, minutes: Int? = null) = post {
+            nightTimerRunning = false
+            // Off chosen at night is kept until morning; the night timer does not argue.
+            nightTimerDeclined = mode == SleepTimerMode.OFF && NightRules.isNight(currentPreferences)
+            setSleepTimerInternal(mode, minutes)
+        }
+
+        /** A video takes the timer over; its return is a new timer, not a choice of Off. */
+        fun handOverSleepTimer() = post {
+            nightTimerRunning = false
+            setSleepTimerInternal(SleepTimerMode.OFF, null)
+        }
+
+        /** The half-hour timer that renews itself, as against one the listener chose. */
+        val isNightTimer: Boolean get() = nightTimerRunning
+
+        /** Any press: somebody is awake here, now. */
+        fun userActive() = post { noteAwake() }
+
+        /** For Sleep: the half-hour timer whatever the time of day, renewed by each press. */
+        fun startNightTimer() = post {
+            nightTimerDeclined = false
+            nightTimerRunning = true
+            setSleepTimerInternal(SleepTimerMode.MINUTES, NightRules.TIMER_MINUTES)
+        }
 
         fun applyPreferences(value: PlayerPreferencesState) = post {
             applyPreferencesInternal(value)
@@ -342,6 +366,14 @@ class PlaybackService : Service(), PlaybackEngine.Listener, AudioFocusController
         )
     }
     private val sleepTimer = SleepTimerController()
+
+    /** Where the listener last pressed anything: what plays after it while asleep was not heard. */
+    private class AwakeMark(val trackId: Long, val folderKey: String?, val positionMs: Long)
+    private var awakeMark: AwakeMark? = null
+    /** Episodes marked played since [awakeMark]. */
+    private val playedSinceAwake = LinkedHashSet<String>()
+    @Volatile private var nightTimerRunning = false
+    private var nightTimerDeclined = false
     private var backupImportInProgress = false
     private var sleepTimerCallback: Runnable? = null
     private var sleepFadeCallback: Runnable? = null
@@ -465,11 +497,15 @@ class PlaybackService : Service(), PlaybackEngine.Listener, AudioFocusController
         when (intent?.action) {
             ACTION_MEDIA_BUTTON -> {
                 val keyCode = intent.getIntExtra(EXTRA_MEDIA_KEY_CODE, KeyEvent.KEYCODE_UNKNOWN)
-                if (keyCode != KeyEvent.KEYCODE_UNKNOWN) handleMediaKey(keyCode)
+                if (keyCode != KeyEvent.KEYCODE_UNKNOWN) {
+                    handleMediaKey(keyCode)
+                    post(::noteAwake)
+                }
             }
             ACTION_ADJUST_VOLUME -> {
                 val direction = intent.getIntExtra(EXTRA_VOLUME_DIRECTION, 0)
                 if (direction != 0) {
+                    post(::noteAwake)
                     val keyAction = intent.getIntExtra(EXTRA_VOLUME_KEY_ACTION, -1)
                     if (keyAction == -1) handleHardwareVolume(direction) else handleHardwareVolumeKey(
                         direction = direction,
@@ -1521,7 +1557,10 @@ class PlaybackService : Service(), PlaybackEngine.Listener, AudioFocusController
         // Heard to 90%: this episode counts as played, and only this one.
         if (durationMs > 0 && positionMs >= durationMs * PLAYED_FRACTION &&
             playedEpisodes.set(listOf(PlayedEpisodeStore.keyOf(track)), true)
-        ) libraryRepository.refreshAudiobookProgress()
+        ) {
+            playedSinceAwake += PlayedEpisodeStore.keyOf(track)
+            libraryRepository.refreshAudiobookProgress()
+        }
     }
 
     private val playedEpisodes by lazy { PlayedEpisodeStore(this) }
@@ -1602,6 +1641,7 @@ class PlaybackService : Service(), PlaybackEngine.Listener, AudioFocusController
                 lastPublishedProgressSecond = progressSecond
                 updateInternalProgress(position, duration)
                 publishUiProgressIfBound()
+                ensureNightTimer()
             }
             val persistInterval = if (boundClients == 0) BACKGROUND_POSITION_PERSIST_INTERVAL_MS else POSITION_PERSIST_INTERVAL_MS
             val lastPosition = lastPeriodicPersistedPositionMs
@@ -1840,9 +1880,63 @@ class PlaybackService : Service(), PlaybackEngine.Listener, AudioFocusController
         val finish = Runnable {
             sleepFadeCallback = null
             pauseInternal(PauseReason.SLEEP_TIMER)
+            returnToAwakeMark()
         }
         sleepFadeCallback = finish
         playbackHandler.postDelayed(finish, SLEEP_FADE_MS)
+    }
+
+    /** A press: the place is remembered, and a running night timer starts its half hour again. */
+    private fun noteAwake() {
+        val track = currentTrack
+        awakeMark = track?.let { AwakeMark(it.id, it.audiobookFolderKey, currentPosition()) }
+        playedSinceAwake.clear()
+        val fading = sleepFadeCallback != null
+        if (nightTimerRunning && fading) {
+            // Still awake after all: the sound comes back up.
+            setSleepTimerInternal(SleepTimerMode.MINUTES, NightRules.TIMER_MINUTES)
+        } else if (nightTimerRunning && sleepTimer.mode == SleepTimerMode.MINUTES) {
+            val left = (sleepTimer.deadlineElapsedMs ?: 0L) - SystemClock.elapsedRealtime()
+            if (left < NIGHT_TIMER_RENEW_BELOW_MS) setSleepTimerInternal(SleepTimerMode.MINUTES, NightRules.TIMER_MINUTES)
+        } else ensureNightTimer()
+    }
+
+    /** At night nothing plays without an end: checked as it plays, so evening kirtan is covered too. */
+    private fun ensureNightTimer() {
+        if (!NightRules.isNight(currentPreferences)) {
+            nightTimerDeclined = false
+            return
+        }
+        if (!currentPreferences.nightTimer || nightTimerDeclined || sleepFadeCallback != null) return
+        if (sleepTimer.mode != SleepTimerMode.OFF || snapshot.status != PlaybackStatus.PLAYING) return
+        nightTimerRunning = true
+        if (awakeMark == null) awakeMark = currentTrack?.let { AwakeMark(it.id, it.audiobookFolderKey, currentPosition()) }
+        setSleepTimerInternal(SleepTimerMode.MINUTES, NightRules.TIMER_MINUTES)
+    }
+
+    /**
+     * The timer ran out, so nobody pressed anything since [awakeMark]: a talk goes back
+     * to that moment, and episodes that ended after it are unheard again.
+     */
+    private fun returnToAwakeMark() {
+        nightTimerRunning = false
+        val mark = awakeMark ?: return
+        awakeMark = null
+        val unheard = playedSinceAwake.toList()
+        playedSinceAwake.clear()
+        if (unheard.isNotEmpty()) playedEpisodes.set(unheard, false)
+        val folderKey = mark.folderKey ?: return
+        val track = currentTrack ?: return
+        if (track.audiobookFolderKey != folderKey) return
+        if (track.id == mark.trackId) {
+            if (mark.positionMs < currentPosition()) seekAbsoluteInternal(mark.positionMs)
+        }
+        recentAudiobookProgress[folderKey] = AudiobookProgress(mark.trackId, mark.positionMs, System.currentTimeMillis())
+        submitPersistence("audiobook awake mark") {
+            database.saveAudiobookProgress(folderKey, mark.trackId, mark.positionMs)
+            libraryRepository.refreshAudiobookProgress()
+        }
+        logger.info("Playback", "asleep: back to track=${mark.trackId} at=${mark.positionMs} unheard=${unheard.size}")
     }
 
     /** A new timer chosen mid-fade keeps the music playing at its normal level. */
@@ -2465,6 +2559,8 @@ class PlaybackService : Service(), PlaybackEngine.Listener, AudioFocusController
         private const val VOLUME_FADE_STEP_MS = 25L
         /** A slow fade is less likely to wake someone who has just fallen asleep. */
         private const val SLEEP_FADE_MS = 45_000L
+        /** Renewed at most once a minute, so turning the wheel does not reset it at every click. */
+        private const val NIGHT_TIMER_RENEW_BELOW_MS = (NightRules.TIMER_MINUTES - 1) * 60_000L
         private const val PLAYED_FRACTION = .9
         private const val ROUTE_LOSS_MESSAGE = "Private audio output disconnected - playback paused"
         private val ACTIVE_STATUSES = setOf(PlaybackStatus.PLAYING, PlaybackStatus.PREPARING)

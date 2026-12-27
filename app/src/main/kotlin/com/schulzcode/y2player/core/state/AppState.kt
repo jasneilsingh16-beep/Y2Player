@@ -124,7 +124,11 @@ data class PlayerPreferencesState(
     /** Hour Bedtime starts, through to 6 am; -1 when it is off. */
     val bedtimeStartHour: Int = -1,
     /** Hour Bedtime ends in the morning: the wake time. */
-    val bedtimeEndHour: Int = 6
+    val bedtimeEndHour: Int = 6,
+    /** At night playback stops half an hour after the last press. */
+    val nightTimer: Boolean = true,
+    /** After the screen has been off, hold Centre to use the buttons. */
+    val pocketLock: Boolean = true
 )
 
 fun isProgressOnlyUpdate(previous: PlaybackSnapshot, current: PlaybackSnapshot): Boolean =
@@ -148,6 +152,8 @@ data class AppState(
     val fm: FmState = FmState(),
     val videos: VideoBrowseState = VideoBrowseState(),
     val skins: com.schulzcode.y2player.skin.SkinCatalogState = com.schulzcode.y2player.skin.SkinCatalogState(),
+    /** Which shabad each recording is; empty until the card's Gurbani file is read. */
+    val shabads: ShabadIndex = ShabadIndex.EMPTY,
     val safeMode: Boolean = false,
     val transientMessage: String? = null,
     val alphabetScrub: AlphabetScrubState? = null,

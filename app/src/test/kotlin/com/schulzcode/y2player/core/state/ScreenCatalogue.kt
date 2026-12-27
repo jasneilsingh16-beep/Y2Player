@@ -42,6 +42,7 @@ object ScreenCatalogue {
         put(Screen.TrackOptions(1))
         put(Screen.TrackBrowse(1))
         put(Screen.TrackDetails(1))
+        put(Screen.SameShabad(1))
         put(Screen.AddToPlaylist(1))
         put(Screen.CollectionOptions("Album", listOf(1)))
         put(Screen.MultiSelect(listOf(1), setOf(0)))
@@ -119,7 +120,7 @@ object ScreenCatalogue {
         Screen.Queue.code, Screen.AlbumSongs("").code, Screen.ArtistAlbums("").code,
         Screen.ArtistSongs("").code, Screen.Folders().code, Screen.PlaylistTracks(0, "").code,
         Screen.AudiobookChapters("").code, Screen.MultiSelect(emptyList(), emptySet()).code,
-        Screen.Continue.code, Screen.TalkCollection("").code,
+        Screen.SameShabad(0).code, Screen.Continue.code, Screen.TalkCollection("").code,
         Screen.QueueOptions(0).code, Screen.QueueMove(0, 0).code, Screen.QueueManagement.code,
         Screen.FacetArtists(LibraryScope.Year(2000)).code,
         Screen.FacetAlbums(LibraryScope.Year(2000)).code,

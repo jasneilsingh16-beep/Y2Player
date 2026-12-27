@@ -1,8 +1,10 @@
 package com.schulzcode.y2player.video
 
 import android.app.Activity
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Color
 import android.graphics.Typeface
 import android.media.AudioManager
@@ -10,6 +12,7 @@ import android.media.MediaPlayer
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.KeyEvent
@@ -21,10 +24,14 @@ import android.widget.TextView
 import android.widget.Toast
 import android.widget.VideoView
 import com.schulzcode.y2player.Y2Application
+import com.schulzcode.y2player.core.state.NightRules
+import com.schulzcode.y2player.core.state.PlayerPreferencesState
 import com.schulzcode.y2player.input.HardwareKeyGate
 import com.schulzcode.y2player.playback.LocalVolumeKeyPolicy
 import com.schulzcode.y2player.playback.VolumeCurve
 import com.schulzcode.y2player.playback.VolumeMode
+import com.schulzcode.y2player.settings.DisplayController
+import com.schulzcode.y2player.ui.PocketLockView
 import com.schulzcode.y2player.ui.Y2Palette
 import com.schulzcode.y2player.util.TimeFormat
 import java.io.File
@@ -44,6 +51,10 @@ import java.io.File
  *   Back             stop; the position is remembered
  *
  * In the options panel the wheel moves, Centre chooses and Back closes it.
+ *
+ * With the screen off the sound goes on. At night there is always a timer: it stops
+ * half an hour after the last press, goes back to where that press was, and never
+ * rolls on into the next episode.
  */
 class VideoActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
@@ -87,6 +98,40 @@ class VideoActivity : Activity() {
         override fun run() = onSleepTick()
     }
 
+    // Night: the timer runs by itself and every press renews it.
+    private var preferences: PlayerPreferencesState? = null
+    private var nightTimerRunning = false
+    private var nightTimerDeclined = false
+    /** For Sleep asks for the night timer whatever the time of day. */
+    private var forSleep = false
+    private var lastPressAt = 0L
+    /** Where the last press was: what played after it while asleep was not watched. */
+    private var awakeFile: File? = null
+    private var awakePosition = 0L
+    private val watchedSinceAwake = LinkedHashSet<String>()
+
+    /** Carries the sound on while the screen is off, when the video has no surface to play to. */
+    private var audioOnly: MediaPlayer? = null
+    private var audioOnlyReady = false
+    private var pausedWhilePlayingAt = Long.MIN_VALUE / 2
+    private lateinit var lock: PocketLockView
+    private val palette: Y2Palette get() = Y2Palette.of(preferences?.skinId != "classic", isNight())
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (SystemClock.elapsedRealtime() - pausedWhilePlayingAt < 3_000L) startAudioOnly()
+        }
+    }
+    private val nightTick = object : Runnable {
+        override fun run() {
+            ensureNightTimer()
+            // Nobody has pressed anything for a while: the screen may go dark, the sound goes on.
+            if (isNight() && SystemClock.elapsedRealtime() - lastPressAt > NightRules.SCREEN_OFF_MS) {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+            handler.postDelayed(this, 30_000L)
+        }
+    }
+
     private var menuSelection = 0
     private val closeMenu = Runnable { hideMenu() }
 
@@ -108,8 +153,7 @@ class VideoActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val preferences = runCatching { (application as Y2Application).container.preferences.snapshot() }.getOrNull()
-        val palette = Y2Palette.of(preferences?.lightTheme ?: false)
+        preferences = runCatching { (application as Y2Application).container.preferences.snapshot() }.getOrNull()
         volumeMode = preferences?.volumeMode ?: VolumeMode.SYSTEM
         appVolumeLevel = preferences?.volumeLevel ?: VolumeCurve.STEPS
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -124,7 +168,7 @@ class VideoActivity : Activity() {
         val density = resources.displayMetrics.density
         subtitleView = TextView(this).apply {
             setTextColor(Color.WHITE)
-            textSize = 16f
+            textSize = 21f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             setShadowLayer(4f * density, 0f, 0f, Color.BLACK)
@@ -140,6 +184,12 @@ class VideoActivity : Activity() {
         ))
         setContentView(root)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        lock = PocketLockView.attach(this)
+        DisplayController(this).capForBedtime(isNight())
+        registerReceiver(screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
+        lastPressAt = SystemClock.elapsedRealtime()
+        forSleep = intent.getBooleanExtra(EXTRA_FOR_SLEEP, false)
+        handler.post(nightTick)
 
         videoView.setOnPreparedListener(::onPrepared)
         videoView.setOnCompletionListener { onCompleted() }
@@ -165,13 +215,18 @@ class VideoActivity : Activity() {
 
     // ---- playback ------------------------------------------------------------
 
+    /** What the picture is set to; the sound may have gone on to a later episode. */
+    private var shownFile: File? = null
+
     private fun play(file: File) {
         current = file
+        shownFile = file
         prepared = false
         player = null
         subtitlesAvailable = false
         subtitleView.text = ""
         seekTarget = -1L
+        releaseAudioOnly()
         stayPausedOnPrepare = false
         requestFocus()
         osd.setTitle(VideoLibrary.displayTitle(file.name))
@@ -199,6 +254,7 @@ class VideoActivity : Activity() {
             return
         }
         videoView.start()
+        if (awakeFile == null) { awakeFile = file; awakePosition = start }
         showOsd()
     }
 
@@ -221,6 +277,11 @@ class VideoActivity : Activity() {
 
     private fun togglePlayPause() {
         stayPausedOnPrepare = false
+        audioOnly?.let { sound ->
+            if (!audioOnlyReady) return
+            if (sound.isPlaying) { sound.pause(); saveResume() } else { requestFocus(); sound.start() }
+            return
+        }
         if (!prepared) return
         if (videoView.isPlaying) {
             pauseVideo()
@@ -232,6 +293,11 @@ class VideoActivity : Activity() {
     }
 
     private fun pauseVideo() {
+        audioOnly?.let { sound ->
+            if (audioOnlyReady && sound.isPlaying) sound.pause()
+            saveResume()
+            return
+        }
         videoView.pause()
         saveResume()
         showOsd(sticky = true)
@@ -239,8 +305,8 @@ class VideoActivity : Activity() {
 
     private fun seekBy(deltaMs: Long) {
         if (!prepared) return
-        val duration = videoView.duration.toLong().coerceAtLeast(0)
-        val base = if (seekTarget >= 0) seekTarget else videoView.currentPosition.toLong()
+        val duration = lengthMs().coerceAtLeast(0)
+        val base = if (seekTarget >= 0) seekTarget else positionMs()
         seekTo((base + deltaMs).coerceIn(0L, (duration - 1_000).coerceAtLeast(0)))
     }
 
@@ -248,6 +314,7 @@ class VideoActivity : Activity() {
         seekTarget = target
         handler.removeCallbacks(clearSeekTarget)
         handler.postDelayed(clearSeekTarget, 1_500)
+        audioOnly?.let { if (audioOnlyReady) it.seekTo(target.toInt()); return }
         videoView.seekTo(target.toInt())
         osd.setMessage(null)
         showOsd()
@@ -270,7 +337,22 @@ class VideoActivity : Activity() {
     }
 
     private fun onCompleted() {
-        current?.let { resumeStore.markWatched(it.absolutePath) }
+        current?.let { file ->
+            val asleep = isNight() && SystemClock.elapsedRealtime() - lastPressAt > ASLEEP_AFTER_MS
+            if (asleep && awakeFile == file) {
+                resumeStore.save(file.absolutePath, awakePosition, lengthMs())
+            } else {
+                resumeStore.markWatched(file.absolutePath)
+                watchedSinceAwake += file.absolutePath
+            }
+        }
+        if (isNight() && !sleepEndOfVideo) {
+            // At night one episode is enough; the next waits to be chosen.
+            releaseAudioOnly()
+            prepared = false
+            finish()
+            return
+        }
         if (sleepEndOfVideo) {
             // "End of video" stops here instead of rolling into the next episode.
             clearSleepTimer()
@@ -280,7 +362,12 @@ class VideoActivity : Activity() {
             return
         }
         val next = neighbour(1)
-        if (next != null) {
+        if (next != null && audioOnly != null) {
+            // The screen is off: the next episode goes on as sound too.
+            releaseAudioOnly()
+            current = next
+            startAudioOnly(0)
+        } else if (next != null) {
             videoView.stopPlayback()
             play(next)
             osd.setMessage("Up next")
@@ -305,7 +392,8 @@ class VideoActivity : Activity() {
     private fun saveResume() {
         val file = current ?: return
         if (!prepared) return
-        resumeStore.save(file.absolutePath, videoView.currentPosition.toLong(), videoView.duration.toLong())
+        if (audioOnly != null && !audioOnlyReady) return
+        resumeStore.save(file.absolutePath, positionMs(), lengthMs())
     }
 
     // ---- volume ----------------------------------------------------------------
@@ -336,6 +424,7 @@ class VideoActivity : Activity() {
         val base = if (volumeMode == VolumeMode.PERCEPTUAL) VolumeCurve.gainForLevel(appVolumeLevel) else 1f
         val gain = base * sleepGain
         runCatching { player?.setVolume(gain, gain) }
+        runCatching { audioOnly?.setVolume(gain, gain) }
     }
 
     @Suppress("DEPRECATION")
@@ -382,13 +471,16 @@ class VideoActivity : Activity() {
         )
         if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN || remappedVolume != null) {
             if (event.action == KeyEvent.ACTION_DOWN) {
+                noteAwake()
                 adjustVolume(remappedVolume ?: if (code == KeyEvent.KEYCODE_VOLUME_UP) 1 else -1)
             }
             return true
         }
         if (code == KeyEvent.KEYCODE_POWER) return super.dispatchKeyEvent(event)
+        if (lock.handle(event, palette)) return true
         if (!HardwareKeyGate.accept(event, HardwareKeyGate.Source.ACTIVITY)) return true
 
+        if (event.action == KeyEvent.ACTION_DOWN) noteAwake()
         val down = event.action == KeyEvent.ACTION_DOWN
         val up = event.action == KeyEvent.ACTION_UP
         val menu = osd.menuOpen
@@ -505,6 +597,8 @@ class VideoActivity : Activity() {
     private fun cycleSleepTimer() {
         sleepChoice = if (sleepChoice < 0) 1 else (sleepChoice + 1) % SLEEP_CHOICES.size
         val choice = SLEEP_CHOICES[sleepChoice]
+        nightTimerRunning = false
+        nightTimerDeclined = choice == 0
         restoreSleepGain()
         handler.removeCallbacks(sleepTick)
         sleepEndOfVideo = choice == END_OF_VIDEO
@@ -548,7 +642,9 @@ class VideoActivity : Activity() {
         if (remaining <= 0L) {
             // Asleep: stop at this spot and let the screen time out.
             clearSleepTimer()
-            if (prepared && videoView.isPlaying) pauseVideo()
+            nightTimerRunning = false
+            if (prepared && isSounding()) pauseVideo()
+            returnToAwakePlace()
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             osd.setMessage("Sleep timer ended")
             return
@@ -562,10 +658,118 @@ class VideoActivity : Activity() {
         }
     }
 
+    private fun isNight(): Boolean = forSleep || preferences?.let { NightRules.isNight(it) } == true
+
+    private fun ensureNightTimer() {
+        if (!isNight()) { nightTimerDeclined = false; return }
+        if (nightTimerDeclined || (preferences?.nightTimer != true && !forSleep)) return
+        if (sleepEndOfVideo || sleepDeadline > 0L || !isSounding()) return
+        renewNightTimer()
+    }
+
+    private fun renewNightTimer() {
+        nightTimerRunning = true
+        restoreSleepGain()
+        handler.removeCallbacks(sleepTick)
+        sleepDeadline = SystemClock.elapsedRealtime() + NightRules.TIMER_MINUTES * 60_000L
+        sleepChoice = -1
+        handler.post(sleepTick)
+    }
+
+    /** A press: somebody is watching, so the place counts and the night timer starts again. */
+    private fun noteAwake() {
+        lastPressAt = SystemClock.elapsedRealtime()
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (prepared) { awakeFile = current; awakePosition = positionMs() }
+        watchedSinceAwake.clear()
+        if (nightTimerRunning && sleepDeadline > 0L) renewNightTimer() else ensureNightTimer()
+    }
+
+    /** The timer ran out at night: back to the last press, and nothing after it counts as watched. */
+    private fun returnToAwakePlace() {
+        if (!isNight()) return
+        val file = awakeFile ?: return
+        watchedSinceAwake.forEach { resumeStore.setWatched(it, false) }
+        watchedSinceAwake.clear()
+        if (file == current) {
+            val length = lengthMs()
+            if (awakePosition < positionMs()) {
+                resumeStore.save(file.absolutePath, awakePosition, length)
+                if (audioOnly != null) runCatching { audioOnly?.seekTo(awakePosition.toInt()) }
+                else videoView.seekTo(awakePosition.toInt())
+            }
+        } else {
+            current?.let { resumeStore.setWatched(it.absolutePath, false) }
+            resumeStore.save(file.absolutePath, awakePosition, 0L)
+        }
+    }
+
     private fun restoreSleepGain() {
         if (sleepGain == 1f) return
         sleepGain = 1f
         applyAppVolume()
+    }
+
+    // ---- sound with the screen off -----------------------------------------------
+
+    private fun positionMs(): Long = runCatching {
+        audioOnly?.let { if (audioOnlyReady) it.currentPosition.toLong() else resumeAt } ?: videoView.currentPosition.toLong()
+    }.getOrDefault(0L)
+
+    private fun lengthMs(): Long = runCatching {
+        audioOnly?.let { if (audioOnlyReady) it.duration.toLong() else 0L } ?: videoView.duration.toLong()
+    }.getOrDefault(0L)
+
+    private fun isSounding(): Boolean =
+        runCatching { audioOnly?.let { audioOnlyReady && it.isPlaying } ?: videoView.isPlaying }.getOrDefault(false)
+
+    private var resumeAt = 0L
+
+    /** The film's own sound, from where the picture stopped. A file it cannot open simply stays paused. */
+    private fun startAudioOnly(from: Long = positionMs()) {
+        pausedWhilePlayingAt = Long.MIN_VALUE / 2
+        val file = current ?: return
+        if (audioOnly != null || isFinishing) return
+        resumeAt = from
+        audioOnlyReady = false
+        foreground = this
+        requestFocus()
+        val sound = MediaPlayer()
+        audioOnly = sound
+        runCatching {
+            sound.setAudioStreamType(AudioManager.STREAM_MUSIC)
+            sound.setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
+            sound.setDataSource(file.absolutePath)
+            sound.setOnPreparedListener {
+                if (audioOnly !== it) return@setOnPreparedListener
+                audioOnlyReady = true
+                prepared = true
+                applyAppVolume()
+                if (resumeAt > 0L) it.seekTo(resumeAt.toInt())
+                it.start()
+            }
+            sound.setOnCompletionListener { if (audioOnly === it) onCompleted() }
+            sound.setOnErrorListener { _, what, extra ->
+                logVideo("sound without picture failed what=$what extra=$extra")
+                releaseAudioOnly()
+                true
+            }
+            sound.prepareAsync()
+        }.onFailure {
+            logVideo("sound without picture failed: ${it.javaClass.simpleName}")
+            releaseAudioOnly()
+        }
+    }
+
+    private fun releaseAudioOnly() {
+        val sound = audioOnly ?: return
+        audioOnly = null
+        audioOnlyReady = false
+        runCatching { sound.release() }
+    }
+
+    private fun logVideo(message: String) {
+        runCatching { (application as Y2Application).container.logger.warn("Video", message) }
     }
 
     // ---- lifecycle -------------------------------------------------------------
@@ -573,14 +777,33 @@ class VideoActivity : Activity() {
     override fun onResume() {
         super.onResume()
         foreground = this
+        lock.refresh(palette)
+        handler.postDelayed({ lock.refresh(palette) }, 300)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (audioOnly != null) {
+            // The picture takes over again from the sound.
+            val sounding = isSounding()
+            val at = positionMs()
+            current?.let { resumeStore.save(it.absolutePath, at, lengthMs()) }
+            releaseAudioOnly()
+            stayPausedOnPrepare = !sounding
+            if (current != shownFile) {
+                current?.let(::play)
+                stayPausedOnPrepare = !sounding
+            } else if (videoView.duration > 0) {
+                videoView.seekTo(at.toInt())
+                if (sounding) videoView.start()
+            }
+        }
     }
 
     /** A transport key from a headset or Bluetooth remote. */
     private fun onRemoteMediaKey(keyCode: Int) {
+        noteAwake()
         when (keyCode) {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> togglePlayPause()
-            KeyEvent.KEYCODE_MEDIA_PLAY -> if (!videoView.isPlaying) togglePlayPause()
-            KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP -> if (videoView.isPlaying) pauseVideo()
+            KeyEvent.KEYCODE_MEDIA_PLAY -> if (!isSounding()) togglePlayPause()
+            KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP -> if (isSounding()) pauseVideo()
             KeyEvent.KEYCODE_MEDIA_NEXT -> skip(1)
             KeyEvent.KEYCODE_MEDIA_PREVIOUS -> skip(-1)
             KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> seekBy(SHORT_SEEK_FORWARD_MS)
@@ -593,21 +816,33 @@ class VideoActivity : Activity() {
         // Screen off, or another app in front: stop where we are.
         stayPausedOnPrepare = true
         hideMenu()
-        if (prepared && videoView.isPlaying) videoView.pause()
+        val sounding = prepared && videoView.isPlaying
+        if (sounding) videoView.pause()
         saveResume()
         showOsd(sticky = true)
+        if (sounding && !isFinishing) {
+            // Either the screen is already off here, or the news of it comes in a moment.
+            pausedWhilePlayingAt = SystemClock.elapsedRealtime()
+            @Suppress("DEPRECATION")
+            val screenOn = (getSystemService(Context.POWER_SERVICE) as PowerManager).isScreenOn
+            if (!screenOn) startAudioOnly()
+        }
         super.onPause()
     }
 
     override fun finish() {
         saveResume()
-        val remaining = sleepRemainingMs()
+        // The night timer starts itself again wherever playback goes next.
+        val remaining = if (nightTimerRunning) 0L else sleepRemainingMs()
         setResult(RESULT_OK, Intent().putExtra(EXTRA_SLEEP_REMAINING, remaining))
         super.finish()
     }
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        if (foreground === this) foreground = null
+        runCatching { unregisterReceiver(screenOffReceiver) }
+        releaseAudioOnly()
         runCatching { videoView.stopPlayback() }
         abandonFocus()
         super.onDestroy()
@@ -617,6 +852,9 @@ class VideoActivity : Activity() {
         private const val EXTRA_PATH = "path"
         private const val EXTRA_PLAYLIST = "playlist"
         private const val EXTRA_SLEEP_REMAINING = "sleep_remaining_ms"
+        private const val EXTRA_FOR_SLEEP = "for_sleep"
+        /** An episode that ends this long after the last press was slept through. */
+        private const val ASLEEP_AFTER_MS = 10L * 60_000L
         private const val MENU_TIMEOUT_MS = 8_000L
         private const val SLEEP_FADE_MS = 45_000L
         private const val SLEEP_FADE_STEP_MS = 100L
@@ -639,8 +877,15 @@ class VideoActivity : Activity() {
          * in front, in which case music must not react. Keypad events are already
          * delivered to the activity directly and are only swallowed here.
          */
-        fun consumeMediaKey(event: KeyEvent, fromLocalKeypad: Boolean): Boolean {
+        fun consumeMediaKey(event: KeyEvent, fromLocalKeypad: Boolean, volumeDirection: Int? = null): Boolean {
             val activity = foreground ?: return false
+            if (volumeDirection != null) {
+                // With the screen off only this path hears the volume buttons.
+                if (event.action == KeyEvent.ACTION_DOWN) activity.runOnUiThread {
+                    if (activity.audioOnly != null) { activity.noteAwake(); activity.adjustVolume(volumeDirection) }
+                }
+                return true
+            }
             if (!fromLocalKeypad && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                 val code = event.keyCode
                 activity.runOnUiThread { if (!activity.isFinishing) activity.onRemoteMediaKey(code) }
@@ -648,11 +893,13 @@ class VideoActivity : Activity() {
             return true
         }
 
-        fun intent(context: Context, path: String, folderVideos: List<String>, sleepRemainingMs: Long = 0L): Intent =
+        fun intent(context: Context, path: String, folderVideos: List<String>, sleepRemainingMs: Long = 0L,
+            forSleep: Boolean = false): Intent =
             Intent(context, VideoActivity::class.java)
                 .putExtra(EXTRA_PATH, path)
                 .putStringArrayListExtra(EXTRA_PLAYLIST, ArrayList(folderVideos))
                 .putExtra(EXTRA_SLEEP_REMAINING, sleepRemainingMs)
+                .putExtra(EXTRA_FOR_SLEEP, forSleep)
 
         /** Time left on a minutes sleep timer when the video closed; 0 when none is running. */
         fun sleepRemainingMs(result: Intent?): Long = result?.getLongExtra(EXTRA_SLEEP_REMAINING, 0L) ?: 0L

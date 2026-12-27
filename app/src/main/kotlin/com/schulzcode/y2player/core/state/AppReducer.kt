@@ -19,7 +19,7 @@ object AppReducer {
     private const val NOW_PLAYING_TILES = 4
     fun reduce(state: AppState, action: AppAction): Reduction {
         val reduction = reduceAction(state, action)
-        val starts = reduction.effects.any { it is PlayCollection || it is ShuffleAll }
+        val starts = reduction.effects.any { it is PlayCollection || it is ShuffleAll || it is ShuffleKirtan }
         if (!starts) return reduction
         // Remembered so Now Playing can say where the music came from.
         return reduction.copy(state = reduction.state.copy(playSource = playSourceLabel(state, reduction.effects)))
@@ -27,6 +27,7 @@ object AppReducer {
 
     private fun playSourceLabel(state: AppState, effects: List<AppEffect>): String? {
         if (effects.any { it is ShuffleAll }) return "Shuffle All"
+        if (effects.any { it is ShuffleKirtan }) return "Kirtan"
         val play = effects.filterIsInstance<PlayCollection>().firstOrNull()
         val first = play?.trackIds?.getOrNull(play.startIndex)?.let(state.library.byId::get)
         first?.audiobookFolderKey?.let { key -> ScreenContent.audiobookEntry(state, key)?.let { return it.name } }
@@ -120,6 +121,7 @@ object AppReducer {
         is AppAction.SelectIndex -> if (state.currentScreen is Screen.Search) focusSearchResult(state, action.index) else Reduction(normalizeSelection(setSelected(clearAlphabetScrub(state), action.index.coerceAtLeast(0))))
         is AppAction.PressSearchKey -> pressSearchKey(state, action.key)
         is AppAction.ClockChanged -> Reduction(state.copy(clock = action.clock))
+        is AppAction.ShabadsLoaded -> Reduction(preserveSelection(state, state.copy(shabads = action.index)))
         is AppAction.VideoProgressLoaded ->
             Reduction(preserveSelection(state, state.copy(videos = state.videos.copy(inProgress = action.items))))
         is AppAction.VideosLoaded -> {
@@ -291,7 +293,7 @@ object AppReducer {
             is Screen.AudiobookOptions -> confirmAudiobookOptions(state, screen, row)
             is Screen.AudiobookChapters -> confirmAudiobookChapter(state, screen, row)
             Screen.Songs, Screen.Favorites, Screen.RecentlyPlayed,
-            is Screen.ArtistSongs, is Screen.AlbumSongs, is Screen.FacetTracks ->
+            is Screen.ArtistSongs, is Screen.AlbumSongs, is Screen.FacetTracks, is Screen.SameShabad ->
                 if ((row as? Action)?.key == ScreenContent.COLLECTION_SHUFFLE_KEY) shuffleCollection(state)
                 else playSelected(state)
             is Screen.ArtistAlbums -> confirmArtistAlbums(state, screen, row)
@@ -363,7 +365,8 @@ object AppReducer {
             Screen.DateTime -> confirmDateTime(state, row)
             Screen.Bedtime -> {
                 val key = (row as? Action)?.key
-                if (key == ScreenContent.WAKE_TIME_KEY) push(state, Screen.WakeTime,
+                if (key == ScreenContent.NIGHT_TIMER_KEY) Reduction(state, listOf(ToggleNightTimer))
+                else if (key == ScreenContent.WAKE_TIME_KEY) push(state, Screen.WakeTime,
                     selectedIndex = com.schulzcode.y2player.settings.AppPreferences.WAKE_LEVELS.indexOf(state.preferences.bedtimeEndHour).coerceAtLeast(0))
                 else {
                     val hour = key?.removePrefix(ScreenContent.BEDTIME_KEY)?.toIntOrNull()
@@ -392,6 +395,8 @@ object AppReducer {
         return when (key) {
             ScreenContent.NOW_PLAYING_KEY -> showNowPlaying(state)
             ScreenContent.CONTINUE_KEY -> push(state, Screen.Continue)
+            ScreenContent.KIRTAN_KEY -> Reduction(toNowPlaying(state), listOf(ShuffleKirtan))
+            ScreenContent.FOR_SLEEP_KEY -> Reduction(state, listOf(PickForSleep))
             "favorites" -> push(state, Screen.Favorites)
             ScreenContent.MAIN_SLEEP_TIMER_KEY -> push(
                 state,
@@ -505,6 +510,7 @@ object AppReducer {
             key.startsWith("track_album:") -> state.library.byId[trackId]
                 ?.let { push(pop(state), Screen.AlbumSongs(it.displayAlbum, it.albumArtistName)) } ?: Reduction(state)
             key.startsWith("track_details:") -> push(state, Screen.TrackDetails(trackId))
+            key.startsWith(ScreenContent.SAME_SHABAD_KEY) -> push(pop(state), Screen.SameShabad(trackId))
             key.startsWith(ScreenContent.EPISODE_UNPLAYED_ON_KEY) -> markEpisode(state, trackId, played = false, fromHereOn = true)
             key.startsWith(ScreenContent.EPISODE_UNPLAYED_KEY) || key.startsWith(ScreenContent.EPISODE_PLAYED_KEY) ->
                 markEpisode(state, trackId, played = key.startsWith(ScreenContent.EPISODE_PLAYED_KEY))
@@ -1057,6 +1063,7 @@ object AppReducer {
             "ui_sounds" -> Reduction(state, listOf(ToggleUiSoundEffects))
             "playback_seeking" -> push(state, Screen.PlaybackSeeking)
             "haptics" -> Reduction(state, listOf(CycleHapticLevel))
+            ScreenContent.POCKET_LOCK_KEY -> Reduction(state, listOf(TogglePocketLock))
             "wrap_lists" -> Reduction(state, listOf(ToggleWrapLists))
             "show_fm_radio" -> Reduction(state, listOf(ToggleShowFmRadio))
             "screen_off_keys" -> Reduction(state, listOf(ToggleLocalKeysWhileScreenOff))
@@ -1158,6 +1165,8 @@ object AppReducer {
             key == "queue" -> push(state, Screen.Queue, selectedIndex = 1)
             // Stays open, so on and off can be compared with one press each.
             key == ScreenContent.ENHANCE_KEY -> Reduction(state, listOf(ToggleEnhanceSound))
+            key.startsWith(ScreenContent.SAME_SHABAD_KEY) -> key.substringAfter(':').toLongOrNull()
+                ?.let { push(pop(state), Screen.SameShabad(it)) } ?: Reduction(state)
             key == ScreenContent.SHABAD_KEY -> Reduction(pop(state), listOf(OpenShabad))
             key.startsWith("np_audiobook_chapters:") -> {
                 val folderKey = key.substringAfter(':')
@@ -1242,6 +1251,7 @@ object AppReducer {
                 SetVideoWatched(screen.path, watched = false, folder = false), PlayVideo(screen.path, folderVideos)
             ))
             ScreenContent.VIDEO_OPT_WATCHED -> Reduction(closed, listOf(SetVideoWatched(screen.path, true, screen.isFolder)) + reload)
+            ScreenContent.VIDEO_OPT_UNWATCHED_ON -> Reduction(closed, listOf(SetVideosUnwatchedFrom(screen.path)) + reload)
             ScreenContent.VIDEO_OPT_UNWATCHED -> Reduction(closed, listOf(SetVideoWatched(screen.path, false, screen.isFolder)) + reload)
             else -> Reduction(state)
         }
@@ -1360,7 +1370,7 @@ object AppReducer {
             else Reduction(state)
         }
         Screen.Songs, Screen.Favorites, Screen.RecentlyPlayed, is Screen.AlbumSongs,
-        is Screen.ArtistSongs, is Screen.FacetTracks -> {
+        is Screen.ArtistSongs, is Screen.FacetTracks, is Screen.SameShabad -> {
             val row = ScreenContent.rows(state).getOrNull(state.selectedIndex) as? TrackRow
             if (row == null) Reduction(state) else push(state, Screen.TrackOptions(row.track.id))
         }

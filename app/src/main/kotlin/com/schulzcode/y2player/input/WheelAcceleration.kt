@@ -47,7 +47,6 @@ internal class WheelAcceleration {
 
         val step = when {
             interval <= FAST_INTERVAL_MS && fastEventCount >= FAST_EVENTS_FOR_LARGE_STEP -> LARGE_STEP
-            interval <= MEDIUM_INTERVAL_MS && fastEventCount >= FAST_EVENTS_FOR_SMALL_STEP -> SMALL_STEP
             else -> 1
         }
         return WheelMovement.Rows(normalizedDirection * step)
@@ -73,9 +72,9 @@ internal class WheelAcceleration {
         // exit interval adds enough hysteresis that one uneven detent does not flicker modes.
         const val ALPHABET_INTERVAL_MS = 65L
         const val ALPHABET_EXIT_INTERVAL_MS = 130L
-        const val SMALL_STEP = 3
-        const val LARGE_STEP = 5
-        private const val FAST_EVENTS_FOR_SMALL_STEP = 2
+        // One click is one row unless the wheel is really spinning: at three and five
+        // rows a click, names went past unseen. Letters cover the long distances.
+        const val LARGE_STEP = 2
         private const val FAST_EVENTS_FOR_LARGE_STEP = 4
         private const val FAST_EVENTS_FOR_ALPHABET = 8
     }

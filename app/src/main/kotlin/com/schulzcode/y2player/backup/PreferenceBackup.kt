@@ -54,7 +54,10 @@ object PreferenceBackup {
         "loudness_gain_mb" to value.loudnessGainMb.toString(),
         "balance" to value.balance.toString(),
         "bedtime_start_hour" to value.bedtimeStartHour.toString(),
-        "bedtime_end_hour" to value.bedtimeEndHour.toString()
+        "bedtime_end_hour" to value.bedtimeEndHour.toString(),
+        "night_timer" to value.nightTimer.toString(),
+        "pocket_lock" to value.pocketLock.toString(),
+        "look_version" to AppPreferences.LOOK_VERSION.toString()
     )
 
     fun decode(values: Map<String, String>): PlayerPreferencesState {
@@ -88,6 +91,8 @@ object PreferenceBackup {
                     ?: throw IllegalArgumentException("Invalid equalizer band setting")
             }.also { require(it.size <= 32) { "Too many equalizer bands" } }
         }
+        // Backups made before white was the default only hold the old default, not a choice.
+        val oldDark = values["look_version"] == null && values["skin_id"].let { it == "classic" || (it == null && values["light_theme"] == "false") }
         return PlayerPreferencesState(
             uiSoundEffectsEnabled = boolean("ui_sound_effects"),
             verboseDiagnostics = boolean("verbose_diagnostics"),
@@ -120,8 +125,8 @@ object PreferenceBackup {
             use24HourClock = optionalBoolean(values, "use_24_hour_clock", false),
             showStatusClock = optionalBoolean(values, "show_status_clock", true),
             skinId = values["skin_id"]?.also { require(com.schulzcode.y2player.skin.SkinIds.valid(it)) { "Invalid skin_id" } }
-                ?: if (boolean("light_theme")) "classic-light" else "classic",
-            lightTheme = boolean("light_theme"),
+                .let { saved -> if (oldDark) "classic-light" else saved ?: if (boolean("light_theme")) "classic-light" else "classic" },
+            lightTheme = oldDark || boolean("light_theme"),
             localKeysWhileScreenOff = boolean("screen_off_keys"),
             seekWhenLocked = values["seek_when_locked"]?.let {
                 when (it) {
@@ -157,7 +162,9 @@ object PreferenceBackup {
             bedtimeStartHour = values["bedtime_start_hour"]?.toIntOrNull()
                 ?.also { require(it in AppPreferences.BEDTIME_LEVELS) { "Invalid bedtime_start_hour" } } ?: -1,
             bedtimeEndHour = values["bedtime_end_hour"]?.toIntOrNull()
-                ?.also { require(it in AppPreferences.WAKE_LEVELS) { "Invalid bedtime_end_hour" } } ?: 6
+                ?.also { require(it in AppPreferences.WAKE_LEVELS) { "Invalid bedtime_end_hour" } } ?: 6,
+            nightTimer = optionalBoolean(values, "night_timer", true),
+            pocketLock = optionalBoolean(values, "pocket_lock", true)
         )
     }
 
@@ -171,7 +178,7 @@ object PreferenceBackup {
             }
         } ?: fallback
 
-    private val OPTIONAL_KEYS = setOf(
+    private val OPTIONAL_KEYS = setOf("look_version", "night_timer", "pocket_lock", 
         "album_sort_order", "year_sort_order", "show_fm_radio", "seek_when_locked", "skin_id",
         "use_24_hour_clock", "show_status_clock", "bedtime_start_hour", "bedtime_end_hour", "enhance_sound",
         "volume_curve"

@@ -14,6 +14,7 @@ import com.schulzcode.y2player.bluetooth.WifiCoexistence
 import com.schulzcode.y2player.diagnostics.Ev
 import com.schulzcode.y2player.diagnostics.Sub
 import com.schulzcode.y2player.core.state.ScreenContent
+import com.schulzcode.y2player.input.PocketLock
 import com.schulzcode.y2player.library.ScanReason
 import com.schulzcode.y2player.playback.MediaButtonReceiver
 import com.schulzcode.y2player.playback.NativeAudio
@@ -83,6 +84,14 @@ class Y2Application : Application() {
             reassertMediaButtons("a2dp_connected")
             mainHandler.postDelayed(mediaButtonReassert, AVRCP_SETTLE_MS)
             mainHandler.postDelayed(mediaButtonReassert, AVRCP_SETTLE_MS * 3)
+        }
+    }
+
+    private val pocketLockReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            // Someone who uses the wheel with the screen off has chosen to have no lock.
+            val enabled = container.preferences.snapshot().let { it.pocketLock && !it.localKeysWhileScreenOff }
+            if (intent?.action == Intent.ACTION_SCREEN_OFF) PocketLock.onScreenOff(enabled) else PocketLock.onScreenOn(enabled)
         }
     }
 
@@ -156,6 +165,9 @@ class Y2Application : Application() {
         logEnvironment()
 
         MediaButtonReceiver.register(this, container.logger)
+        runCatching {
+            registerReceiver(pocketLockReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_SCREEN_ON) })
+        }.onFailure { container.logger.warn("Input", "pocket lock unavailable: ${it.message}") }
         runCatching {
             registerReceiver(
                 bluetoothOwnershipReceiver,

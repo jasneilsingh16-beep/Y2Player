@@ -16,7 +16,11 @@ import com.schulzcode.y2player.Y2Application
 import com.schulzcode.y2player.input.HardwareKeyGate
 import com.schulzcode.y2player.playback.LocalVolumeKeyPolicy
 import com.schulzcode.y2player.playback.PlaybackService
+import com.schulzcode.y2player.core.state.NightRules
+import com.schulzcode.y2player.settings.DisplayController
 import com.schulzcode.y2player.storage.Y2StoragePaths
+import com.schulzcode.y2player.ui.PocketLockView
+import com.schulzcode.y2player.ui.Y2Palette
 import java.io.File
 import java.util.concurrent.Executors
 
@@ -27,7 +31,7 @@ import java.util.concurrent.Executors
  * goes back to following a little after the wheel stops. When the track changes,
  * so does the page.
  *
- * A shabad found only probably is marked as not confirmed. Centre then offers to
+ * A shabad found only probably is marked as not confirmed. Holding Centre offers to
  * confirm it, to try the next suggestion, or to say it has none; the choice is
  * kept on the card (overrides.tsv), where the computer's script reads it too.
  *
@@ -45,8 +49,10 @@ class ShabadActivity : Activity() {
     private var shownPath: String? = null
     private var markedNone = false
     private var menuActions: List<() -> Unit> = emptyList()
-    /** Where the English comes from, as the card's file says. */
-    private var english = ""
+    private lateinit var lock: PocketLockView
+    private lateinit var display: DisplayController
+    private var centreHeld = false
+    private val look by lazy { getSharedPreferences("shabad_page", Context.MODE_PRIVATE) }
     private var wheelAt = Long.MIN_VALUE / 2
 
     private val connection = object : ServiceConnection {
@@ -71,6 +77,7 @@ class ShabadActivity : Activity() {
                     view.focusOn(PassageFollow.lineAt(current.lines, snapshot.positionMs, snapshot.durationMs))
                 }
             }
+            applyLook()
             handler.postDelayed(this, TICK_MS)
         }
     }
@@ -80,8 +87,30 @@ class ShabadActivity : Activity() {
         window.setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN, WindowManager.LayoutParams.FLAG_FULLSCREEN)
         view = ShabadView(this)
         setContentView(view)
+        lock = PocketLockView.attach(this)
+        display = DisplayController(this)
+        applyLook()
         val root = Y2StoragePaths.roots.firstOrNull { it.id == CARD } ?: return view.showMessage(NO_CARD)
         text = GurbaniText(File(root.directory, GurbaniText.RELATIVE_PATH))
+    }
+
+    private fun palette(): Y2Palette {
+        val preferences = (application as Y2Application).container.preferences.snapshot()
+        return Y2Palette.of(preferences.skinId != "classic", NightRules.isNight(preferences))
+    }
+
+    /** White by day, Bedtime's dim amber by night, as on every other screen. */
+    private fun applyLook() {
+        val palette = palette()
+        view.setLook(palette, look.getBoolean(KEY_ENGLISH, true))
+        display.capForBedtime(palette == Y2Palette.BEDTIME)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyLook()
+        lock.refresh(palette())
+        handler.postDelayed({ lock.refresh(palette()) }, 300)
     }
 
     override fun onStart() {
@@ -117,19 +146,17 @@ class ShabadActivity : Activity() {
         loader.execute {
             val path = repository.findTrack(trackId)?.takeIf { it.volumeId == CARD }?.relativePath
             val result = path?.let { runCatching { source.lookup(it) }.getOrNull() } ?: GurbaniText.Lookup.Unknown
-            val attribution = if (result is GurbaniText.Lookup.Found) runCatching { source.attribution() }.getOrDefault("") else ""
             handler.post {
                 if (isFinishing || shownTrackId != trackId) return@post
                 shownPath = path
-                english = attribution
-                show(result, english)
+                show(result)
             }
         }
     }
 
-    private fun show(result: GurbaniText.Lookup, english: String) {
+    private fun show(result: GurbaniText.Lookup) {
         when (result) {
-            is GurbaniText.Lookup.Found -> { passage = result.passage; markedNone = false; view.show(result.passage, english) }
+            is GurbaniText.Lookup.Found -> { passage = result.passage; markedNone = false; view.show(result.passage) }
             GurbaniText.Lookup.MarkedNone -> { passage = null; markedNone = true; view.showMessage(MARKED_NONE) }
             GurbaniText.Lookup.Unknown -> { passage = null; markedNone = false; view.showMessage(NOT_MATCHED) }
         }
@@ -153,7 +180,7 @@ class ShabadActivity : Activity() {
                 actions += {
                     loader.execute {
                         val other = runCatching { source.nextCandidate(current) }.getOrNull()
-                        handler.post { if (other != null && shownPath == path) { passage = other; view.show(other, english) } }
+                        handler.post { if (other != null && shownPath == path) { passage = other; view.show(other) } }
                     }
                 }
             }
@@ -173,11 +200,9 @@ class ShabadActivity : Activity() {
         loader.execute {
             val saved = source.remember(path, lineId)
             val result = runCatching { source.lookup(path) }.getOrDefault(GurbaniText.Lookup.Unknown)
-            val attribution = runCatching { source.attribution() }.getOrDefault("")
             handler.post {
                 if (shownPath != path) return@post
-                english = attribution
-                show(result, english)
+                show(result)
                 if (!saved) view.showMessage(NOT_SAVED)
                 else note?.let { android.widget.Toast.makeText(this, it, android.widget.Toast.LENGTH_SHORT).show() }
             }
@@ -200,7 +225,22 @@ class ShabadActivity : Activity() {
             return true
         }
         if (code == KeyEvent.KEYCODE_POWER) return super.dispatchKeyEvent(event)
+        if (lock.handle(event, palette())) return true
         if (!HardwareKeyGate.accept(event, HardwareKeyGate.Source.ACTIVITY)) return true
+        if (down) binder?.userActive()
+        if (view.menu == null && (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER)) {
+            // A press shows or hides the English; a hold settles which shabad this is.
+            if (down && event.repeatCount == 0) centreHeld = false
+            if (down && !centreHeld && event.eventTime - event.downTime >= HOLD_MS) {
+                centreHeld = true
+                openChoices()
+            }
+            if (!down && !centreHeld && !event.isCanceled) {
+                look.edit().putBoolean(KEY_ENGLISH, !look.getBoolean(KEY_ENGLISH, true)).apply()
+                applyLook()
+            }
+            return true
+        }
         if (!down) return true
         if (view.menu != null) {
             when (code) {
@@ -218,10 +258,6 @@ class ShabadActivity : Activity() {
         when (code) {
             KeyEvent.KEYCODE_DPAD_UP -> { wheelAt = SystemClock.uptimeMillis(); view.move(-1) }
             KeyEvent.KEYCODE_DPAD_DOWN -> { wheelAt = SystemClock.uptimeMillis(); view.move(1) }
-            // Centre settles a shabad, or goes back to following a paath at once.
-            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> if (event.repeatCount == 0) {
-                if (passage?.follows == true) { wheelAt = Long.MIN_VALUE / 2; tick.run() } else openChoices()
-            }
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK,
             KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE -> if (event.repeatCount == 0) binder?.togglePlayback()
             KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_DPAD_RIGHT -> if (event.repeatCount == 0) binder?.next()
@@ -235,12 +271,14 @@ class ShabadActivity : Activity() {
         const val CARD = "sdcard"
         const val TICK_MS = 1_000L
         const val FOLLOW_AGAIN_MS = 15_000L
+        const val HOLD_MS = 600L
+        const val KEY_ENGLISH = "english"
         const val NOTHING_PLAYING = "Nothing is playing. Start a shabad, a Sehaj Paath part or a bani, then open this page from Now Playing."
         const val NO_CARD = "The card is not mounted."
         const val NO_TEXT_FILE = "Gurbani is not on the card yet. On a computer, run tools/gurbani/build_y2_gurbani.py with the card in."
         const val NOT_MATCHED = "This recording has no shabad text: its title does not match any line of " +
             "Sri Guru Granth Sahib Ji closely enough, or it is not from it."
-        const val MARKED_NONE = "You marked this recording as having no shabad. Centre shows the best guess again."
+        const val MARKED_NONE = "You marked this recording as having no shabad. Hold Centre for the best guess again."
         const val MARKED_NONE_SAVED = "Kept: no shabad for this recording"
         const val CONFIRMED = "Kept: this is the shabad"
         const val NOT_SAVED = "The choice could not be saved: is the card writable?"

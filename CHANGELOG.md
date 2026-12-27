@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- White is the look by default; a player or backup still on the old dark default moves over once. Bedtime now warms and dims every screen, whatever the look: videos and the Shabad page too.
+- Night timer: at Bedtime nothing plays without an end. Playback fades out 30 minutes after the last press, and each press starts the half hour again. Off chosen in Sleep Timer holds until morning; Settings → Bedtime turns it off for good.
+- When the night timer runs out, a talk or video goes back to where the last press was, and episodes that ended after it are unplayed again. At night a video never rolls on into the next one. Videos gain "Unwatched from Here On".
+- Video sound goes on with the screen off, and at night the screen may go dark 15 minutes after the last press. Subtitles are a third larger.
+- For Sleep on Home: one film, show, course or talk at random. A kind is drawn first, so films do not drown out shows; a show carries on where it was left, or starts at episode one. Left out: Plum Village, Suraj Podcast, Basics of Sikhi, Sehaj Paath, unfinished downloads and the Family folder.
+- Kirtan on Home: shuffles everything not heard in the last 30 days, banis left out.
+- Pocket Lock: after the screen has been off, hold Centre for a second to use the buttons. Volume and headphone remotes always work. Settings → Controls.
+- One click of the wheel is one row (two only when it is spinning), instead of three and five.
+- Shabad page redrawn: this tuk at up to 42 px with its English, the next one fainter below, nothing else but the Ang and author. Centre shows or hides the English; holding it settles which shabad it is.
+- Search forgives spelling (compares consonants) and finds a recording by the first letter of each word of any of its tuks. "Same Shabad" lists other recordings of the shabad playing.
+- Backups carry each video's place and watched mark.
 - Added `.m4b` audiobook indexing and AAC/ALAC playback through the existing FFmpeg MOV/MP4 path.
 - Volume is shaped like a phone's: big steps at the bottom, fine ones at the top, and half-way is 12 dB down (it was 24), so headphones are comfortable mid-wheel. System volume moves to in-app volume once, at the same wheel position; saved and backed-up levels move to the level that sounds the same.
 - Bluetooth: while headphones are connected, an idle Wi-Fi (on but not joined to a network) and "scanning always available" are switched off. Their scans share the MT6582's one radio and were making the sound stutter and the link drop and reconnect every 7 to 40 seconds. Link drops and reconnects now go to the card's event log.
