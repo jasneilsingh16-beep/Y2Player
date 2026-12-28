@@ -50,7 +50,7 @@ WHOLE = [  # a title that is the bani's name and a note or two, as in bani_of
     ("rehras", r"(?:so ?dar(?: di)? )?reh[ie]?ra+s(?: sahib)?"),
     ("jaap", r"jaap(?: sahib| ji sahib)"),
     ("chaupai", r"(?:kabi?yo?|benti )?(?:benti )?cha?u?pa+[iey]+(?: sahib)?"),
-    ("savaiye", r"(?:tav|tva|twa)[ -]?pa?rasad(?:i)? (?:sa?[vw]a+i?[iy]a?e?y?e?)"),
+    ("savaiye", r"(?:tav|tva|twa)[ -]?p(?:a?ra|ar)sad(?:i)? (?:sa?[vw]a+i?[iy]a?e?y?e?)"),
     ("ardas", r"arda+s"),
 ]
 
