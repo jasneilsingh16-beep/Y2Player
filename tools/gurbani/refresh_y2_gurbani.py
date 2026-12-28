@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
 """Writes a new sggs.db from the one on the card, without the whole Gurbani App.
 
-    python refresh_y2_gurbani.py OLD_DB GURBANI_APP SHABADOS_DB OUT_DB
-        [--titles .titles.json] [--files list.txt] [--overrides overrides.tsv] [--check to-check.csv]
+    python refresh_y2_gurbani.py OLD_DB GURBANI_APP OUT_DB
+        [--titles .titles.json] [--files list.txt] [--overrides overrides.tsv] [--check to-check.csv] [--pads padarth-english.tsv]
 
 OLD_DB       Y2Player/Gurbani/sggs.db as build_y2_gurbani.py wrote it: the lines, the
              shabads and which recording is which. Never changed.
 GURBANI_APP  read only: exports/y2-text/gurbani-text.sqlite (the English, corrected) and
              app/sehaj-paath/data (the banis in the order they are read or sung, and the
              English pad arth).
-SHABADOS_DB  the Shabad OS database: Prof. Sahib Singh's own Punjabi pad arth, line by line.
+--pads       the English pad arth of Prof. Sahib Singh, whole: line_id, ang, status, pad_arth.
 --files      every recording on the card, one path a line, so that ones the old file does
              not know are matched too.
 
 Adds three tables the player reads when they are there:
-  pads          seq, pad arth, 'en' or 'pa' (Punjabi where there is no English)
+  pads          seq, pad arth, 'en': English only, nothing where there is none
   bani_lines    each bani written out in order, with the part of it a line is in
   track_banis   recordings that are a whole bani; follows is 0 where the page cannot
                 keep up with the singing (Asa Di Vaar, with shabads between its pauris)
@@ -73,7 +73,7 @@ def bani_named(name, nitnem):
 
 def main():
     cli = argparse.ArgumentParser()
-    for name in ("old", "app", "shabados", "out"):
+    for name in ("old", "app", "out"):
         cli.add_argument(name)
     for name in ("--titles", "--files", "--overrides", "--check"):
         cli.add_argument(name)
@@ -108,20 +108,19 @@ def main():
             changed["was missing"] += 1
     print("English:", dict(changed), "still missing", sum(not r["english"].strip() for r in rows))
 
-    # ---- pad arth: English where it exists, else Prof. Sahib Singh's Punjabi
+    # ---- pad arth, in English only: the full list by line id, then the app's own for any it lacks
     pads = {}
-    sos = sqlite3.connect(f"file:{arg.shabados}?mode=ro", uri=True)
-    for line_id, extra in sos.execute(
-            "SELECT line_id, additional_information FROM translations WHERE translation_source_id = 6"):
-        arth = (json.loads(extra or "{}") or {}).get("arth") or ""
-        if line_id in by_id and by_id[line_id]["kind"] in "TR" and arth.strip():
-            pads[line_id] = (re.sub(r"\s+", " ", arth).strip(), "pa")
+    if arg.pads:
+        for r in csv.DictReader(open(arg.pads, encoding="utf-8"), delimiter="\t", quoting=csv.QUOTE_NONE):
+            if r["line_id"] in by_id and r["pad_arth"].strip():
+                pads[r["line_id"]] = (r["pad_arth"].strip(), "en")
+    listed = set(pads)
     for path in glob.glob(os.path.join(data, "s[0-9]*.json")):
         study = json.load(open(path, encoding="utf-8"))
         for ang in study.values() if isinstance(study, dict) else ():
             for line_id, notes in ang.items() if isinstance(ang, dict) else ():
                 for note in notes:
-                    if note[0] == "pad" and note[1].strip() and line_id in by_id:
+                    if note[0] == "pad" and note[1].strip() and line_id in by_id and line_id not in listed:
                         pads[line_id] = (re.sub(r"\s+", " ", note[1]).strip(), "en")
     print("pad arth:", Counter(lang for _, lang in pads.values()), "of", sum(r["kind"] in "TR" for r in rows), "tuks")
 
