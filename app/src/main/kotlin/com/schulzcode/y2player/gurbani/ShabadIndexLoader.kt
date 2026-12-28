@@ -30,6 +30,15 @@ object ShabadIndexLoader {
                         }
                     }
                 }
+                // Banis written out as sung (Asa Di Vaar with its chhants, Rehras, Jaap): not a shabad to compare.
+                runCatching {
+                    db.rawQuery("SELECT path FROM track_banis", null).use {
+                        while (it.moveToNext()) it.getString(0).orEmpty().trimStart('/').lowercase(Locale.ROOT).let { path ->
+                            banis += path
+                            shabads.remove(path)
+                        }
+                    }
+                }
                 overrides.forEach { (path, lineId) ->
                     if (lineId.length > 1) db.rawQuery("SELECT shabad FROM lines WHERE id = ?", arrayOf(lineId)).use {
                         if (it.moveToFirst() && !it.isNull(0)) shabads[path] = it.getInt(0)

@@ -70,6 +70,15 @@ class UserDataBackupManager(
 
     fun preview(): Result<Preview> = runCatching { preview(backupFile(requireExisting = true)) }
 
+    /** When the player last wrote to the card, and in which time zone. */
+    data class SavedMoment(val atUtcMs: Long, val timeZone: String?)
+
+    /** Needs nothing but the card: no library, no scan. Null when the card holds no readable backup. */
+    fun lastSavedMoment(): SavedMoment? = listOf(AUTO_FILE_NAME, BackupFormat.FILE_NAME)
+        .mapNotNull { name -> runCatching { BackupFormat.read(backupFile(name = name, requireExisting = true)) }.getOrNull() }
+        .maxByOrNull { it.createdAtUtcMs }
+        ?.let { SavedMoment(it.createdAtUtcMs, it.settings[TIME_ZONE_KEY]) }
+
     /** The newer of the automatic and the exported backup, for restoring after an install. */
     fun newestPreview(): Result<Preview> = runCatching {
         listOf(AUTO_FILE_NAME, BackupFormat.FILE_NAME)

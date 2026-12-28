@@ -30,6 +30,11 @@ class LibraryRepository(
     private val logger: DiagnosticLogger,
     private val eventLog: EventLog? = null
 ) {
+    private val names = TrackNames.Source {
+        com.schulzcode.y2player.storage.Y2StoragePaths.roots.firstOrNull { it.id == "sdcard" }
+            ?.let { java.io.File(it.directory, TrackNames.RELATIVE_PATH) }
+    }
+
     fun interface Listener { fun onLibraryChanged(state: LibraryState) }
 
     private val stateExecutor = Executors.newSingleThreadExecutor { runnable ->
@@ -573,7 +578,7 @@ class LibraryRepository(
         }
     }
 
-    fun findTrack(id: Long): Track? = current.byId[id] ?: database.findTrack(id)
+    fun findTrack(id: Long): Track? = current.byId[id] ?: database.findTrack(id)?.let(names.current()::apply)
     fun snapshot(): LibraryState = current
 
     private fun loadState(
@@ -583,7 +588,7 @@ class LibraryRepository(
     ): LibraryState {
         val previousAvailability = current.availableTrackIds
         val tracksStarted = profiler?.start() ?: 0L
-        val tracks = database.loadTracks()
+        val tracks = names.current().apply(database.loadTracks())
         profiler?.stop(ScanPhase.STATE_LOAD_TRACKS, tracksStarted)
         val indexStarted = profiler?.start() ?: 0L
         val index = LibraryIndex.of(tracks)

@@ -14,14 +14,14 @@ import com.schulzcode.y2player.ui.Y2Fonts
 import com.schulzcode.y2player.ui.Y2Palette
 
 /**
- * The Shabad page: this tuk, as large as the screen allows, with its English; then the
- * next tuk below a hairline, smaller and fainter, so there is always somewhere to go.
- * A long tuk takes the whole screen. The wheel moves one tuk at a time. The Ang and
- * who wrote it sit at the foot; nothing else is on the page.
+ * The Shabad page: one tuk, its pad arth, then its English, always in that order and
+ * always all three where there is text for them. A long tuk is set smaller so that they
+ * fit. The wheel moves one tuk at a time. The Ang and who wrote it sit at the foot.
  */
 class ShabadView(context: Context) : View(context) {
     private val density = resources.displayMetrics.density.coerceAtLeast(1f)
     private val fonts = Y2Fonts(context.assets)
+    // Holds Gurmukhi and Latin letters both, so one paint sets either kind of pad arth.
     private val gurmukhi = load(context, "gurmukhi_medium.ttf")
     private val gurmukhiFocus = load(context, "gurmukhi_semibold.ttf")
     private var palette = Y2Palette.LIGHT
@@ -32,34 +32,36 @@ class ShabadView(context: Context) : View(context) {
         hinting = Paint.HINTING_OFF
     }
 
-    private val tukPaint = text(gurmukhiFocus, ReadingLayout.TUK_SIZES.first())
-    private val englishPaint = text(fonts.regular, 20f)
-    private val nextPaint = text(gurmukhi, 25f)
+    private val tukPaint = text(gurmukhiFocus, ReadingLayout.SIZES.first().tuk)
+    private val padPaint = text(gurmukhi, ReadingLayout.SIZES.first().pad)
+    private val englishPaint = text(fonts.regular, ReadingLayout.SIZES.first().english)
     private val footPaint = text(fonts.medium, 15f)
     private val messagePaint = text(fonts.regular, 19f)
     private val menuPaint = text(fonts.medium, 19f)
+    private val menuGurmukhi = text(gurmukhi, 21f)
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rect = RectF()
 
-    /** Choices over the page (confirm, another shabad, none), or null. */
-    var menu: List<String>? = null
+    /** One choice: a tuk or a sentence, and a short note at its end. */
+    class MenuItem(val text: String, val note: String = "", val gurmukhi: Boolean = false)
+
+    /** Choices over the page (another shabad, a part of the bani, none), or null. */
+    var menu: List<MenuItem>? = null
         private set
     var menuFocus = 0
         private set
 
     private var passage: GurbaniText.Passage? = null
     private var message: String? = null
-    private var showEnglish = true
     var focus = 0
         private set
     private var page: Page? = null
 
-    private class Page(val tuk: StaticLayout, val english: StaticLayout?, val next: String?)
+    private class Page(val tuk: StaticLayout, val pad: StaticLayout?, val english: StaticLayout?)
 
-    fun setLook(value: Y2Palette, english: Boolean) {
-        if (value == palette && english == showEnglish) return
+    fun setLook(value: Y2Palette) {
+        if (value == palette) return
         palette = value
-        showEnglish = english
         refresh()
     }
 
@@ -71,9 +73,9 @@ class ShabadView(context: Context) : View(context) {
         refresh()
     }
 
-    fun openMenu(items: List<String>) {
+    fun openMenu(items: List<MenuItem>, start: Int = 0) {
         menu = items
-        menuFocus = 0
+        menuFocus = start.coerceIn(0, items.lastIndex)
         invalidate()
     }
 
@@ -126,59 +128,64 @@ class ShabadView(context: Context) : View(context) {
             message?.let { drawMessage(canvas, it) }
             return
         }
-        val shown = page ?: layoutPage(lines).also { page = it }
+        val shown = page ?: layoutPage(lines[focus]).also { page = it }
         val left = SIDE * density
         var y = TOP * density
         drawLayout(canvas, shown.tuk, left, y)
         y += shown.tuk.height
-        shown.english?.let {
-            y += ENGLISH_GAP * density
+        shown.pad?.let {
+            y += PAD_GAP * density
             drawLayout(canvas, it, left, y)
             y += it.height
         }
-        shown.next?.let {
-            y += NEXT_GAP * density
-            fill.color = palette.divider
-            canvas.drawRect(left, y, width - left, y + density, fill)
-            nextPaint.color = palette.mutedText
-            canvas.drawText(it, left, y + NEXT_HEIGHT * density * .72f, nextPaint)
+        shown.english?.let {
+            y += ENGLISH_GAP * density
+            drawLayout(canvas, it, left, y)
         }
         drawFoot(canvas, lines[focus])
         menu?.let { drawMenu(canvas, it) }
     }
 
-    /** The largest type that leaves room for the next tuk; failing that, the largest that fits alone. */
-    private fun layoutPage(lines: List<GurbaniText.Line>): Page {
-        val line = lines[focus]
+    /** The largest type at which the tuk, its pad arth and its English all fit; the pad arth gives way last of all. */
+    private fun layoutPage(line: GurbaniText.Line): Page {
         val room = height - (TOP + FOOT) * density
         val width = (this.width - 2 * SIDE * density).toInt().coerceAtLeast(1)
         val source = ReadingLayout.tuk(line.gurmukhi)
-        val english = ReadingLayout.english(line.english).takeIf { showEnglish && it.isNotBlank() }
-        val next = lines.drop(focus + 1).firstOrNull { !it.isHeading }?.let { ReadingLayout.oneLine(it.gurmukhi) }
-        val nextRoom = if (next == null) 0f else (NEXT_GAP + NEXT_HEIGHT) * density
+        val english = ReadingLayout.english(line.english).takeIf { it.isNotBlank() }
+        val pad = ReadingLayout.pad(line.pad).takeIf { it.isNotBlank() }
+        tukPaint.color = palette.primaryText
+        padPaint.color = palette.mutedText
+        englishPaint.color = palette.secondaryText
+        englishPaint.textSkewX = if (line.noSource) -.2f else 0f
 
-        fun build(size: Float): Pair<StaticLayout, StaticLayout?> {
-            tukPaint.textSize = (if (line.isHeading) minOf(size, 32f) else size) * density
-            tukPaint.color = palette.primaryText
-            englishPaint.textSize = (if (size >= 32f) 20f else 18f) * density
-            englishPaint.color = palette.secondaryText
-            englishPaint.textSkewX = if (line.noSource) -.2f else 0f
-            return StaticLayout(source, TextPaint(tukPaint), width, Layout.Alignment.ALIGN_NORMAL, 1.04f, 0f, false) to
-                english?.let { StaticLayout(it, TextPaint(englishPaint), width, Layout.Alignment.ALIGN_NORMAL, 1.08f, 0f, false) }
+        fun set(text: String, paint: TextPaint, size: Float, spacing: Float): StaticLayout {
+            paint.textSize = size * density
+            return StaticLayout(text, TextPaint(paint), width, Layout.Alignment.ALIGN_NORMAL, spacing, 0f, false)
         }
-        fun tall(pair: Pair<StaticLayout, StaticLayout?>): Float =
-            pair.first.height + (pair.second?.let { it.height + ENGLISH_GAP * density } ?: 0f)
+        fun build(size: ReadingLayout.Size) = Page(
+            set(source, tukPaint, if (line.isHeading) minOf(size.tuk, 30f) else size.tuk, 1.04f),
+            pad?.let { set(it, padPaint, size.pad, 1.04f) },
+            english?.let { set(it, englishPaint, size.english, 1.06f) }
+        )
+        fun tall(page: Page): Float = page.tuk.height +
+            (page.pad?.let { it.height + PAD_GAP * density } ?: 0f) +
+            (page.english?.let { it.height + ENGLISH_GAP * density } ?: 0f)
 
-        if (next != null) ReadingLayout.TUK_SIZES.filter { it >= ReadingLayout.SMALLEST_WITH_NEXT }.forEach { size ->
-            val pair = build(size)
-            if (tall(pair) + nextRoom <= room) {
-                nextPaint.textSize = 25f * density
-                while (nextPaint.measureText(next) > width && nextPaint.textSize > 21f * density) nextPaint.textSize -= density
-                return Page(pair.first, pair.second, TextUtils.ellipsize(next, nextPaint, width.toFloat(), TextUtils.TruncateAt.END).toString())
-            }
+        var smallest: Page? = null
+        ReadingLayout.SIZES.forEach { size ->
+            val page = build(size)
+            if (tall(page) <= room) return page
+            smallest = page
         }
-        val alone = ReadingLayout.TUK_SIZES.firstOrNull { tall(build(it)) <= room } ?: ReadingLayout.TUK_SIZES.last()
-        return build(alone).let { Page(it.first, it.second, null) }
+        // A pad arth longer than any type can hold keeps its first lines; the tuk and the English stay whole.
+        val page = smallest!!
+        val layout = page.pad ?: return page
+        val over = tall(page) - room
+        val rowHeight = layout.height.toFloat() / layout.lineCount
+        val rows = layout.lineCount - kotlin.math.ceil(over / rowHeight).toInt()
+        if (rows < 1) return Page(page.tuk, null, page.english)
+        val kept = pad!!.substring(0, layout.getLineEnd(rows - 1)).trimEnd()
+        return Page(page.tuk, set(ReadingLayout.shortened(kept), padPaint, ReadingLayout.SIZES.last().pad, 1.04f), page.english)
     }
 
     private fun drawLayout(canvas: Canvas, layout: StaticLayout, left: Float, top: Float) {
@@ -195,37 +202,60 @@ class ShabadView(context: Context) : View(context) {
         fill.color = palette.background
         canvas.drawRect(0f, height - FOOT * density, width.toFloat(), height.toFloat(), fill)
         footPaint.color = palette.mutedText
-        canvas.drawText("Ang ${line.ang}", left, baseline, footPaint)
-        val unsure = passage?.confident == false
-        val right = if (unsure) "May be the wrong shabad · hold Centre" else line.author
-        if (unsure) footPaint.color = palette.warning
-        val shown = TextUtils.ellipsize(right, footPaint, width - 2 * left - 90f * density, TextUtils.TruncateAt.END).toString()
+        canvas.drawText(line.source, left, baseline, footPaint)
+        val taken = footPaint.measureText(line.source) + 16f * density
+        val current = passage
+        val right = when {
+            current?.confident == false && current.candidates.size > 1 -> "Best guess: Centre for ${current.candidates.size} choices"
+            current?.confident == false -> "Best guess: Centre if it is wrong"
+            current != null && !current.follows && current.parts.isNotEmpty() ->
+                "${line.author.ifEmpty { "Centre for parts" }}  ·  ${current.partAt(focus) + 1} of ${current.parts.size}"
+            else -> line.author
+        }
+        if (current?.confident == false) footPaint.color = palette.warning
+        val shown = TextUtils.ellipsize(right, footPaint, width - 2 * left - taken, TextUtils.TruncateAt.END).toString()
         canvas.drawText(shown, width - left - footPaint.measureText(shown), baseline, footPaint)
     }
 
-    private fun drawMenu(canvas: Canvas, items: List<String>) {
+    private fun drawMenu(canvas: Canvas, items: List<MenuItem>) {
         fill.color = 0x66000000
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill)
         val row = 50f * density
         val pad = 10f * density
-        val cardHeight = items.size * row + 2 * pad
-        val left = 20f * density
+        val rows = minOf(items.size, MENU_ROWS)
+        // The focus stays in the middle of a long list, with the ends reached at the ends.
+        val first = (menuFocus - rows / 2).coerceIn(0, items.size - rows)
+        val cardHeight = rows * row + 2 * pad
+        val left = 14f * density
         val right = width - left
         val top = (height - cardHeight) / 2f
         fill.color = palette.surfaceRaised
         rect.set(left, top, right, top + cardHeight)
         canvas.drawRoundRect(rect, 16f * density, 16f * density, fill)
-        items.forEachIndexed { index, item ->
-            val y = top + pad + index * row
+        for (index in first until first + rows) {
+            val item = items[index]
+            val y = top + pad + (index - first) * row
             val focused = index == menuFocus
             if (focused) {
                 fill.color = palette.focusFill
                 rect.set(left + pad, y, right - pad, y + row)
                 canvas.drawRoundRect(rect, 8f * density, 8f * density, fill)
             }
-            menuPaint.color = if (focused) palette.onFocus else palette.primaryText
-            val shown = TextUtils.ellipsize(item, menuPaint, right - left - 4 * pad, TextUtils.TruncateAt.END).toString()
-            canvas.drawText(shown, left + 2 * pad, y + row * .5f + menuPaint.textSize * .35f, menuPaint)
+            val colour = if (focused) palette.onFocus else palette.primaryText
+            val start = left + 2 * pad
+            val end = right - 2 * pad
+            var room = end - start
+            val base = y + row * .5f
+            if (item.note.isNotEmpty()) {
+                footPaint.color = colour
+                val noteWidth = footPaint.measureText(item.note)
+                canvas.drawText(item.note, end - noteWidth, base + footPaint.textSize * .35f, footPaint)
+                room -= noteWidth + pad
+            }
+            val paint = if (item.gurmukhi) menuGurmukhi else menuPaint
+            paint.color = colour
+            val shown = TextUtils.ellipsize(item.text, paint, room, TextUtils.TruncateAt.END).toString()
+            canvas.drawText(shown, start, base + paint.textSize * .35f, paint)
         }
     }
 
@@ -238,11 +268,11 @@ class ShabadView(context: Context) : View(context) {
 
     companion object {
         private const val SIDE = 24f
-        private const val TOP = 20f
-        private const val FOOT = 40f
-        private const val ENGLISH_GAP = 10f
-        private const val NEXT_GAP = 16f
-        private const val NEXT_HEIGHT = 52f
+        private const val TOP = 16f
+        private const val FOOT = 38f
+        private const val PAD_GAP = 8f
+        private const val ENGLISH_GAP = 9f
+        private const val MENU_ROWS = 6
 
         private fun load(context: Context, name: String): Typeface =
             runCatching { Typeface.createFromAsset(context.assets, "fonts/$name") }.getOrDefault(Typeface.DEFAULT)
@@ -251,9 +281,21 @@ class ShabadView(context: Context) : View(context) {
 
 /** How a tuk is set. The pause marks in the file are for reading, not part of Gurbani, so none is shown. */
 internal object ReadingLayout {
-    val TUK_SIZES = listOf(42f, 38f, 35f, 32f, 29f, 26f, 23f)
-    /** Below this the next tuk gives way, so this one stays large. */
-    const val SMALLEST_WITH_NEXT = 35f
+    /** The three type sizes of a page, which shrink together. */
+    class Size(val tuk: Float, val pad: Float, val english: Float)
+    val SIZES = listOf(
+        Size(34f, 19f, 20f), Size(32f, 18f, 19f), Size(30f, 17f, 18f), Size(27f, 16f, 17f),
+        Size(25f, 15f, 16f), Size(23f, 14f, 15f)
+    )
+
+    /** Pad arth on one run of lines, without the verse marks the tuk already carries. */
+    fun pad(text: String): String = text.replace(PAD_MARK, "").replace('\n', ' ').replace(SPACES, " ").trim()
+
+    /** Ends at the last whole meaning rather than in the middle of one. */
+    fun shortened(text: String): String {
+        val end = maxOf(text.lastIndexOf('।'), text.lastIndexOf(". ") , if (text.endsWith('.')) text.length - 1 else -1)
+        return if (end > text.length / 2) text.substring(0, end + 1) else "$text…"
+    }
 
     /** The main pause becomes a new line. */
     fun tuk(gurmukhi: String): String = gurmukhi.split(';').joinToString("\n") { clean(it) }.trim()
@@ -266,6 +308,7 @@ internal object ReadingLayout {
     // A closing mark never stands alone on a line of its own.
     private fun clean(part: String): String =
         part.replace(",", "").replace(".", "").replace(SPACES, " ").trim().replace(" ॥", "\u00A0॥").replace(" ।", "\u00A0।")
+    private val PAD_MARK = Regex("\\s*(॥[^॥]{0,8}॥|\\|\\|[^|]{0,8}\\|\\||॥)")
     private val VERSE_MARK = Regex("\\s*॥[^॥]*॥(\\s*Rahao\\.?)?|॥")
     private val SPACES = Regex(" {2,}")
 }

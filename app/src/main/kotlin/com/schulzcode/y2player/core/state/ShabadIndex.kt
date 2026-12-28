@@ -19,16 +19,39 @@ class ShabadIndex(
 ) {
     val isEmpty: Boolean get() = shabadByPath.isEmpty()
 
-    fun shabadOf(track: Track): Int? =
-        if (track.volumeId != CARD) null else shabadByPath[track.relativePath.trimStart('/').lowercase(Locale.ROOT)]
+    /** Paths already looked up. Folding six thousand paths to lower case takes this processor most of a second. */
+    private val known = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    fun shabadOf(track: Track): Int? {
+        if (track.volumeId != CARD) return null
+        val shabad = known[track.relativePath]
+            ?: (shabadByPath[track.relativePath.trimStart('/').lowercase(Locale.ROOT)] ?: NONE).also { known[track.relativePath] = it }
+        return shabad.takeIf { it != NONE }
+    }
 
     fun isBani(track: Track): Boolean =
         track.volumeId == CARD && track.relativePath.trimStart('/').lowercase(Locale.ROOT) in baniPaths
 
+    private class Grouped(val tracks: List<Track>, val byShabad: Map<Int, List<Track>>)
+    @Volatile private var grouped: Grouped? = null
+
+    /** Recordings by shabad, worked out once for a library: menus ask for this every time they are drawn. */
+    private fun recordings(library: LibraryState): Map<Int, List<Track>> {
+        grouped?.let { if (it.tracks === library.musicTracks) return it.byShabad }
+        val map = HashMap<Int, MutableList<Track>>()
+        library.musicTracks.forEach { track ->
+            if (track.available && !track.decodeFailed) shabadOf(track)?.let { map.getOrPut(it) { ArrayList(4) }.add(track) }
+        }
+        return map.also { grouped = Grouped(library.musicTracks, it) }
+    }
+
+    /** Does the slow part ahead of the first menu; called off the UI thread. */
+    fun prepare(library: LibraryState) { recordings(library) }
+
     /** Every recording of the same shabad, this one left out. */
     fun others(library: LibraryState, track: Track): List<Track> {
         val shabad = shabadOf(track) ?: return emptyList()
-        return library.musicTracks.filter { it.id != track.id && it.available && !it.decodeFailed && shabadOf(it) == shabad }
+        return recordings(library)[shabad].orEmpty().filter { it.id != track.id }
             .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.displayArtist })
     }
 
@@ -38,6 +61,7 @@ class ShabadIndex(
 
     companion object {
         const val CARD = "sdcard"
+        private const val NONE = -1
         /** Three letters match half the Granth. */
         const val MIN_LETTERS = 4
         val EMPTY = ShabadIndex(emptyMap(), emptyMap())

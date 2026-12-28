@@ -51,6 +51,8 @@ sealed interface AppAction {
     data class ShabadsLoaded(val index: ShabadIndex) : AppAction
     /** Holding Play/Pause: the sleep timer, from any screen. */
     data object ShowSleepTimer : AppAction
+    /** The clock was just put back from the card and is only roughly right: open Date & Time. */
+    data object ShowDateTime : AppAction
 }
 
 sealed interface AppEffect {
@@ -228,4 +230,5 @@ val AppAction.code: String get() = when (this) {
     is AppAction.VideoProgressLoaded -> "video_progress_loaded"
     is AppAction.ShabadsLoaded -> "shabads_loaded"
     AppAction.ShowSleepTimer -> "show_sleep_timer"
+    AppAction.ShowDateTime -> "show_date_time"
 }

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Holding Centre on a recording opens its menu at once again. "Same Shabad" searched the whole library, in lower case, several times for each press; recordings are now grouped by shabad once, off the UI thread.
+- Shabad page: the tuk (34 px), its pad arth, then its English, always in that order; the next tuk is gone. Pad arth is English where there is an English one and Prof. Sahib Singh's Punjabi otherwise. Centre no longer hides the English.
+- A shabad the title only probably names is shown as the best guess, and Centre lists the others it might be, by their Gurmukhi and Ang. The choice is kept on the card as before.
+- Asa Di Vaar as it is sung, with Guru Ram Das Ji's chhants before the saloks of each pauri: Centre goes to any of its 24 parts, and the page keeps its place. Rehras, Jaap, Chaupai, Tav Prasad Savaiye and Ardas have their text too. Anand Sahib in kirtan is the first five pauris and the last.
+- Talks & Podcasts: near-death accounts are one row, with their shows inside; loose recordings in a talks folder are gathered under that folder's name once there are more than three.
+- After an install the clock is put back from the card as soon as the card can be read, not after the whole library has been, and Date & Time opens to set it exactly.
+- Corrected names for recordings can be listed on the card (`Y2Player/names.tsv`: path, title, artist). Files keep their own names, so playlists, history and shabads still find them.
+- Added `tools/gurbani/refresh_y2_gurbani.py`, which writes the new Gurbani file from the one on the card.
 - White is the look by default; a player or backup still on the old dark default moves over once. Bedtime now warms and dims every screen, whatever the look: videos and the Shabad page too.
 - Night timer: at Bedtime nothing plays without an end. Playback fades out 30 minutes after the last press, and each press starts the half hour again. Off chosen in Sleep Timer holds until morning; Settings → Bedtime turns it off for good.
 - When the night timer runs out, a talk or video goes back to where the last press was, and episodes that ended after it are unplayed again. At night a video never rolls on into the next one. Videos gain "Unwatched from Here On".
@@ -10,7 +18,7 @@
 - Kirtan on Home: shuffles everything not heard in the last 30 days, banis left out.
 - Pocket Lock: after the screen has been off, hold Centre for a second to use the buttons. Volume and headphone remotes always work. Settings → Controls.
 - One click of the wheel is one row (two only when it is spinning), instead of three and five.
-- Shabad page redrawn: this tuk at up to 42 px with its English, the next one fainter below, nothing else but the Ang and author. Centre shows or hides the English; holding it settles which shabad it is.
+- Shabad page redrawn: one tuk with its English, nothing else but the Ang and author.
 - Search forgives spelling (compares consonants) and finds a recording by the first letter of each word of any of its tuks. "Same Shabad" lists other recordings of the shabad playing.
 - Backups carry each video's place and watched mark.
 - Added `.m4b` audiobook indexing and AAC/ALAC playback through the existing FFmpeg MOV/MP4 path.

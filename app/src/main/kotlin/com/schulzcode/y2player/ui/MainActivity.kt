@@ -98,6 +98,8 @@ class MainActivity : Activity() {
     private val cardMirror by lazy { getSharedPreferences("card_mirror", Context.MODE_PRIVATE) }
     private var restoreCheckRunning = false
     private var clockCheckDone = false
+    private var clockCheckRunning = false
+    private var clockCheckTries = 0
     private var lastAutoBackupAt = Long.MIN_VALUE / 2
     /** Unbinding happens before a backup started on the way out has read the history. */
     @Volatile private var lastPlaybackBinder: PlaybackService.LocalBinder? = null
@@ -200,8 +202,9 @@ class MainActivity : Activity() {
     private val libraryListener = LibraryRepository.Listener { state ->
         store.dispatch(AppAction.LibraryChanged(state))
         if (!state.isScanning && state.lastScanAt != null) {
-            restoreClockFromCard()
             offerCardRestore()
+            val shabads = store.state.shabads
+            if (!shabads.isEmpty) backgroundExecutor.execute { shabads.prepare(state) }
         }
         if (restoreAfterScan && !state.isScanning) {
             restoreAfterScan = false
@@ -403,6 +406,7 @@ class MainActivity : Activity() {
         // The news of the screen coming on can land just after this.
         mainHandler.postDelayed(refreshLockRunnable, 300)
         if (store.state.shabads.isEmpty) loadShabads()
+        restoreClockFromCard()
         (store.state.currentScreen as? Screen.Videos)?.let { loadVideos(it.path) }
         // Coming back from a video changes what Continue offers.
         refreshVideoProgress()
@@ -943,6 +947,8 @@ class MainActivity : Activity() {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
             val root = Y2StoragePaths.roots.firstOrNull { it.id == ShabadIndex.CARD && Y2StoragePaths.isAvailable(it) }
             val index = root?.let { com.schulzcode.y2player.gurbani.ShabadIndexLoader.load(java.io.File(it.directory, com.schulzcode.y2player.gurbani.GurbaniText.RELATIVE_PATH)) }
+            // Grouping six thousand recordings is done here, not under the first held Centre.
+            index?.prepare(libraryRepository.snapshot())
             mainHandler.post {
                 shabadsLoading = false
                 if (!destroyed && index != null) store.dispatch(AppAction.ShabadsLoaded(index))
@@ -1159,24 +1165,44 @@ class MainActivity : Activity() {
      * The Y2 keeps no time through a reflash: it comes back years behind. The card's
      * automatic backup is refreshed every few minutes of use and carries the moment it
      * was written, so a clock earlier than that is wrong, and that moment is far closer
-     * to now. Once per start, after the card is read; the listener is asked to check.
+     * to now. Looked for as soon as the player opens, and again every few seconds until
+     * the card can be read: waiting for the whole library first left the clock wrong
+     * after every install. It is still only roughly right, so Date & Time opens with it.
      */
     private fun restoreClockFromCard() {
-        if (clockCheckDone) return
-        clockCheckDone = true
-        backgroundExecutor.execute {
-            val saved = backupManager.newestPreview().getOrNull()?.document?.createdAtUtcMs ?: return@execute
-            if (System.currentTimeMillis() >= saved) return@execute
+        if (clockCheckDone || clockCheckRunning) return
+        clockCheckRunning = true
+        clockCheckTries += 1
+        Thread({
+            val cardReady = Y2StoragePaths.roots.any { it.id == ShabadIndex.CARD && Y2StoragePaths.isAvailable(it) }
+            val saved = if (cardReady) backupManager.lastSavedMoment() else null
             mainHandler.post {
-                if (destroyed) return@post
-                runCatching { (getSystemService(Context.ALARM_SERVICE) as AlarmManager).setTime(saved) }
+                clockCheckRunning = false
+                if (destroyed || clockCheckDone) return@post
+                if (saved == null) {
+                    if (clockCheckTries < CLOCK_CHECK_TRIES) {
+                        mainHandler.postDelayed({ if (!destroyed) restoreClockFromCard() }, CLOCK_CHECK_AGAIN_MS)
+                    } else {
+                        clockCheckDone = true
+                        logger.warn("Clock", "nothing on the card to check against cardReady=$cardReady")
+                    }
+                    return@post
+                }
+                clockCheckDone = true
+                if (System.currentTimeMillis() >= saved.atUtcMs) return@post
+                restoreTimeZone(saved.timeZone)
+                runCatching { (getSystemService(Context.ALARM_SERVICE) as AlarmManager).setTime(saved.atUtcMs) }
                     .onFailure { logger.warn("Clock", "restore time failed: ${it.javaClass.simpleName}") }
-                val applied = clockNear(saved)
-                logger.info("Clock", "restored from card backup applied=$applied")
+                if (!clockNear(saved.atUtcMs)) runCatching { SystemClock.setCurrentTimeMillis(saved.atUtcMs) }
+                    .onFailure { logger.warn("Clock", "restore time failed: ${it.javaClass.simpleName}") }
+                val applied = clockNear(saved.atUtcMs)
+                logger.info("Clock", "restored from card applied=$applied tries=$clockCheckTries")
                 publishClock()
-                if (applied) showMessage("Clock set from the card's last save: check the time in Settings")
+                store.dispatch(AppAction.ShowDateTime)
+                showMessage(if (applied) "The clock was put back to when the player was last used. Set the right time here."
+                    else "The clock is wrong and could not be put back. Set the time here.")
             }
-        }
+        }, "y2-clock").apply { isDaemon = true }.start()
     }
 
     private fun restoreTimeZone(id: String?) {
@@ -1191,6 +1217,8 @@ class MainActivity : Activity() {
     /** Refreshes the card's automatic backup, at most every few minutes. */
     private fun autoBackup(reason: String) {
         if (!cardMirror.getBoolean(KEY_RESTORE_CHECKED, false) || pendingBackupPreview != null) return
+        // A backup written with the clock years behind would lose the moment it is put back from.
+        if (!clockCheckDone) return
         val now = SystemClock.elapsedRealtime()
         if (now - lastAutoBackupAt < AUTO_BACKUP_INTERVAL_MS) return
         val binder = playbackBinder ?: return
@@ -1270,6 +1298,8 @@ class MainActivity : Activity() {
     }
 
     companion object {
+        private const val CLOCK_CHECK_TRIES = 30
+        private const val CLOCK_CHECK_AGAIN_MS = 10_000L
         private const val KEY_RESTORE_CHECKED = "install_restore_checked"
         private const val AUTO_BACKUP_INTERVAL_MS = 3 * 60_000L
         private const val SAFE_MODE_KEY_WINDOW_MS = 5_000L

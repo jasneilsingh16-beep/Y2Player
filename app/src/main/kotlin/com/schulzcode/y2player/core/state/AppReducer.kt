@@ -86,6 +86,10 @@ object AppReducer {
             state.currentScreen == Screen.SleepTimer -> Reduction(state)
             else -> push(clearAlphabetScrub(state), Screen.SleepTimer, selectedIndex = ScreenContent.sleepTimerSelectionIndex(state))
         }
+        AppAction.ShowDateTime -> when (state.currentScreen) {
+            is Screen.Search, Screen.DateTime -> Reduction(state)
+            else -> push(clearAlphabetScrub(state), Screen.DateTime)
+        }
         // On the FM screen the transport buttons hand the search to the tuner,
         // which uses its own signal threshold instead of stepping blindly.
         AppAction.MediaNext ->

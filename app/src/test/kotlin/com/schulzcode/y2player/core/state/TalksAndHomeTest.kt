@@ -108,6 +108,55 @@ class TalksAndHomeTest {
         assertNull("a podcast straight inside a talks folder has no speaker", TalksContent.groupOf("sdcard|NDEs/Crossing Over"))
     }
 
+    private fun talks(vararg tracks: Track) = AppState(
+        screenStack = listOf(ScreenEntry(Screen.Audiobooks)), library = LibraryState(tracks = tracks.toList()).copy(revision = 7)
+    )
+    private fun rowsOf(state: AppState) = ScreenContent.rows(state).map { it as ScreenRow.Action }
+
+    @Test fun `hundreds of near-death accounts are one row, and SikhRI stays in reach`() {
+        val accounts = (1..300).map { track("NDEs/Account $it.mp3", "Account $it") }
+        val shows = (1..4).map { track("NDEs/Coming Home/Ep $it.mp3") } + (1..2).map { track("NDEs/Round Trip/Sub $it/a.mp3") }
+        val sikhri = (1..3).flatMap { s -> (1..2).map { track("Sikhi Talks/SikhRI/Series $s/$it.mp3") } }
+        val state = talks(*(accounts + shows + sikhri).toTypedArray())
+        assertEquals(listOf("NDEs", "SikhRI"), rowsOf(state).map { it.title })
+        assertEquals("303 recordings", rowsOf(state)[0].subtitle)
+        val opened = AppReducer.reduce(state, AppAction.Confirm).state
+        assertEquals(Screen.TalkCollection("sdcard|NDEs"), opened.currentScreen)
+        assertEquals("NDEs", ScreenContent.title(opened))
+        val inside = rowsOf(opened).map { it.title }
+        assertEquals("300 loose, one show, one show of two", 302, inside.size)
+        assertTrue("Coming Home" in inside && "Round Trip" in inside && "Account 7" in inside)
+    }
+
+    @Test fun `loose accounts are gathered by the show their tag names`() {
+        val a = (1..5).map { track("NDEs/a$it.mp3", "A $it").copy(album = "Shaman Oaks") }
+        val b = (1..4).map { track("NDEs/b$it.mp3", "B $it").copy(album = "Round Trip Death") }
+        assertEquals("nothing beside it: opened already", 2, rowsOf(talks(*(a + b).toTypedArray())).size)
+        val state = talks(*(a + b + track("Sikhi Talks/SikhRI/One/1.mp3")).toTypedArray())
+        val opened = AppReducer.reduce(state, AppAction.Confirm).state
+        assertEquals(listOf("Round Trip Death", "Shaman Oaks"), rowsOf(opened).map { it.title })
+        val show = AppReducer.reduce(opened, AppAction.Confirm).state
+        assertEquals("Round Trip Death", ScreenContent.title(show))
+        assertEquals(listOf("B 1", "B 2", "B 3", "B 4"), rowsOf(show).map { it.title })
+    }
+
+    @Test fun `loose podcasts beside the speakers get a row of their own once there are many`() {
+        val speaker = (1..2).flatMap { s -> listOf(track("Sikhi Talks/SikhRI/Series $s/1.mp3")) }
+        val few = (1..3).map { track("Sikhi Talks/Loose $it.mp3", "Loose $it") }
+        assertEquals(4, rowsOf(talks(*(speaker + few).toTypedArray())).size)
+        val many = (1..9).map { track("Sikhi Talks/Loose $it.mp3", "Loose $it") }
+        val state = talks(*(speaker + many).toTypedArray())
+        assertEquals(listOf("Sikhi Talks", "SikhRI"), rowsOf(state).map { it.title })
+        val opened = AppReducer.reduce(state, AppAction.Confirm).state
+        assertEquals("the speaker is not repeated inside", 9, rowsOf(opened).size)
+    }
+
+    @Test fun `the clock put back from the card opens Date and Time once`() {
+        val once = AppReducer.reduce(AppState(), AppAction.ShowDateTime).state
+        assertEquals(Screen.DateTime, once.currentScreen)
+        assertEquals(once.screenStack, AppReducer.reduce(once, AppAction.ShowDateTime).state.screenStack)
+    }
+
     @Test fun `episodes can be marked unplayed after sleeping through them`() {
         val folder = japji.first().audiobookFolderKey!!
         val progress = mapOf(folder to AudiobookProgress(japji[2].id, 1_000, 10))

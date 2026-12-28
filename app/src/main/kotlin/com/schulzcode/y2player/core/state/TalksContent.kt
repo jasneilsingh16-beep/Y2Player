@@ -9,10 +9,18 @@ import com.schulzcode.y2player.util.TimeFormat
  * Talks & Podcasts. Every folder that holds recordings is one podcast. The talks
  * folders themselves (Talks, Sikhi Talks, NDEs, Plum Village) are not a level of
  * their own: the first folder inside them (a speaker such as Jvala Singh) is, and
- * opens on all of its podcasts however deep they sit. Whatever is under way comes
+ * opens on all of its podcasts however deep they sit. Recordings lying loose in a talks
+ * folder are gathered under one row for that folder, and near-death accounts always are,
+ * so hundreds of them never bury the speakers. Whatever is under way comes
  * first. Episodes before the one in progress count as played.
  */
 internal object TalksContent {
+    /** Between a talks folder and the show some of its loose recordings are from; never part of a path. */
+    const val SHOW_MARK = "//"
+    /** This many loose recordings may sit beside the speakers; more get a row of their own. */
+    private const val LOOSE_ON_TOP = 3
+    private val NOT_A_LETTER = Regex("[^\\p{L}]+")
+
     const val SERIES_KEY = "audiobook:"
     const val COLLECTION_KEY = "talk_collection:"
     const val RESUME_KEY = "talk_resume:"
@@ -47,25 +55,62 @@ internal object TalksContent {
         return AudiobookIdentity.volumeOf(folderKey) + "|" + segments.subList(0, group + 1).joinToString("/")
     }
 
-    /** The top level, or one speaker's podcasts. */
+    /** Near-death accounts: hundreds of short recordings that belong behind one row. */
+    private fun isAccounts(root: String): Boolean = nameOf(root).lowercase().let { name ->
+        "near death" in name || "near-death" in name || name.split(NOT_A_LETTER).any { it == "nde" || it == "ndes" }
+    }
+
+    /** The show a loose recording says it is from, when its album tag says more than its folder does. */
+    private fun showOf(state: AppState, entry: AudiobookEntry, root: String): String? {
+        if (entry.chapterCount != 1) return null
+        val track = entry.chapterIds.firstOrNull()?.let(state.library.byId::get) ?: return null
+        // A folder of its own is already named; only a file lying loose needs its tag.
+        if (!entry.folderKey.endsWith(track.fileName)) return null
+        return track.album?.trim()?.takeIf { it.isNotEmpty() && !it.equals(nameOf(root), ignoreCase = true) && !it.equals(entry.name, ignoreCase = true) }
+    }
+
+    /** The rows' items for [entries]: folders of two or more, and podcasts on their own. */
+    private fun gathered(entries: List<AudiobookEntry>, keyOf: (AudiobookEntry) -> String?): List<Pair<Any, Long>> =
+        entries.groupBy(keyOf).flatMap { (key, podcasts) ->
+            when {
+                key == null -> podcasts.map { it to it.updatedAt }
+                podcasts.size == 1 -> listOf(podcasts.single() to podcasts.single().updatedAt)
+                else -> Folder(key, nameOf(key), podcasts).let { listOf(it to it.updatedAt) }
+            }
+        }
+
+    /** The top level, one speaker's podcasts, or what lies in one talks folder. */
     fun rows(state: AppState, folderPath: String? = null): List<ScreenRow> {
         val entries = ScreenContent.audiobookEntries(state)
+        val items: List<Pair<Any, Long>>
         if (folderPath != null) {
-            val inside = entries.filter { it.folderKey.startsWith("$folderPath/") || it.folderKey == folderPath }
-            return ordered(inside.map { it to it.updatedAt }).map { seriesRow(state, it) }
-        }
-        val groups = entries.groupBy { groupOf(it.folderKey) }
-        val items: List<Pair<Any, Long>> = groups.flatMap { (group, podcasts) ->
-            when {
-                group == null -> podcasts.map { it to it.updatedAt }
-                podcasts.size == 1 -> listOf(podcasts.single() to podcasts.single().updatedAt)
-                else -> Folder(group, nameOf(group), podcasts).let { listOf(it to it.updatedAt) }
+            val folder = folderPath.substringBefore(SHOW_MARK)
+            val show = folderPath.substringAfter(SHOW_MARK, "")
+            val inside = entries.filter { it.folderKey.startsWith("$folder/") || it.folderKey == folder }
+            val isRoot = inside.isNotEmpty() && inside.all { AudiobookIdentity.rootOf(it.folderKey) == folder }
+            items = when {
+                show.isNotEmpty() -> inside.filter { showOf(state, it, folder) == show }.map { it to it.updatedAt }
+                !isRoot -> inside.map { it to it.updatedAt }
+                else -> gathered(if (isAccounts(folder)) inside else inside.filter { groupOf(it.folderKey) == null }) { entry ->
+                    groupOf(entry.folderKey) ?: showOf(state, entry, folder)?.let { folder + SHOW_MARK + it }
+                }
             }
+        } else {
+            val loose = entries.filter { groupOf(it.folderKey) == null }.groupingBy { AudiobookIdentity.rootOf(it.folderKey) }.eachCount()
+            items = gathered(entries) { entry ->
+                val root = AudiobookIdentity.rootOf(entry.folderKey)
+                when {
+                    root != null && isAccounts(root) -> root
+                    else -> groupOf(entry.folderKey) ?: root?.takeIf { (loose[it] ?: 0) > LOOSE_ON_TOP }
+                }
+            }
+            // One talks folder and nothing beside it: open it, rather than a list of one.
+            (items.singleOrNull()?.first as? Folder)?.path?.takeIf { it == AudiobookIdentity.rootOf(it) }?.let { return rows(state, it) }
         }
         return ordered(items).map { item ->
             when (item) {
                 is Folder -> folderRow(item)
-                is AudiobookEntry -> seriesRow(state, item, speaker = groupOf(item.folderKey)?.let(::nameOf))
+                is AudiobookEntry -> seriesRow(state, item, speaker = if (folderPath != null) null else groupOf(item.folderKey)?.let(::nameOf))
                 else -> error("unexpected")
             }
         }
@@ -81,14 +126,18 @@ internal object TalksContent {
     private fun nameOf(item: Any): String = when (item) {
         is AudiobookEntry -> item.name
         is Folder -> item.name
-        is String -> item.substringAfterLast('/').substringAfter('|')
+        is String -> if (SHOW_MARK in item) item.substringAfter(SHOW_MARK) else item.substringAfterLast('/').substringAfter('|')
         else -> ""
     }
 
     private fun folderRow(folder: Folder): ScreenRow.Action {
         val count = folder.podcasts.size
         val active = folder.inProgressCount
-        val noun = if (AudiobookIdentity.isSehajPaath(folder.name)) "readers" else "podcasts"
+        val noun = when {
+            AudiobookIdentity.isSehajPaath(folder.name) -> "readers"
+            folder.podcasts.count { it.chapterCount == 1 } * 2 > count -> "recordings"
+            else -> "podcasts"
+        }
         val detail = if (active == 0) "$count $noun" else "$count $noun · $active in progress"
         val first = folder.podcasts.firstOrNull { it.inProgress } ?: folder.podcasts.first()
         return ScreenRow.Action(

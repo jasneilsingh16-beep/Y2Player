@@ -2,7 +2,7 @@ fe5bd4e33979feccfdda22f67120b01b3ccd7cb2dd29906d223b0cb58affb788  .gitattributes
 c2220b89b8ce94bc426a2c3e337ca6c2e50b1afa7f79720de2c0cdee7f6b656a  .github/scripts/stock_system_to_sparse.py
 24de0ae566743a32903d13455389bd3a9b82968d42d7e9bf5577e7baed5e2201  .github/workflows/build-firmware.yml
 5e205a7ebd3d101e2252ae137e85c119abeeae8939704c12fd1782025af39229  .gitignore
-95308e07df98393e0e31f117c175017190c870ed6ee10797decf094f8ae3f887  CHANGELOG.md
+9adf332e447fe6214a339496fb6350d324f3ce0e5ed875f19556da9915ae6b03  CHANGELOG.md
 d468bf9f895531870dc6d9ae3060154462a377f8db3b27b2f0acd5d6d25242f5  LICENSE
 2de645f054a73165b1b7498ecf60db150c8415521b79eedea624cf67dde8242e  README.md
 40679a1cea6e8c7b8953e3e999be04a6a896c1c9c57a3efe59c049ccf8bee02d  RELEASE_2.5.md
@@ -37,7 +37,7 @@ cca70ac8b2ffe18cb323f11d4c21cf516afd6f0bb08f4db14513d7a34f8c630b  app/src/main/k
 4cf9d16a489d9c6cae85c3e958b35b81563eb2f3c48da71fb0384b31d4aa078a  app/src/main/kotlin/com/schulzcode/y2player/backup/ImportTransactionCoordinator.kt
 42e304ca1b4905d52dceef5699b52e4ca7d8dbc0f501f2477a659da965296f27  app/src/main/kotlin/com/schulzcode/y2player/backup/PortableUserData.kt
 01a0bc016ed29dac53e087ca42f1810bad4d9f07c319b082358dd79edc567005  app/src/main/kotlin/com/schulzcode/y2player/backup/PreferenceBackup.kt
-28a0d02989cdb451d5aed30be7c3b3edc84a7968ce24f16698e022bae6cc4615  app/src/main/kotlin/com/schulzcode/y2player/backup/UserDataBackupManager.kt
+747307e07ad2b3d3049865cfc07a85e114beb9826ff2fd9cbf49d80ef64d88db  app/src/main/kotlin/com/schulzcode/y2player/backup/UserDataBackupManager.kt
 a5ced3096140330b626ab94948e3edd30540cfcee4f0667d95b150ea7d51b3a3  app/src/main/kotlin/com/schulzcode/y2player/bluetooth/BluetoothController.kt
 bc11994934b4f157d37d8eaf3af0253dfaddadc8ca196d96cf2eb23d7b18a897  app/src/main/kotlin/com/schulzcode/y2player/bluetooth/WifiCoexistence.kt
 6a06965240fa9a8a9aedc826f4c8ea480c7d22bdc1462e62d069a689bd99fb91  app/src/main/kotlin/com/schulzcode/y2player/core/device/DeviceProfile.kt
@@ -49,8 +49,8 @@ e4ecea84579cbd558323557daab983623ff24f84ed39937aa3671d35d8ca63de  app/src/main/k
 afc42e4fb2a21eb7f2d975a63aedceddef0221a3449994889057721f02e19ddd  app/src/main/kotlin/com/schulzcode/y2player/core/model/Track.kt
 ac9930038bd45027d20bc930d904e2379f13dc89e5a1ef50f1a9163ffedf9806  app/src/main/kotlin/com/schulzcode/y2player/core/model/TrackPathMatcher.kt
 8c3576be61052ca254a94dfd800c6797dc1db4e0eb01250336d55705fc2ff582  app/src/main/kotlin/com/schulzcode/y2player/core/state/AlphabetNavigation.kt
-4990175fba6976be8036922f6743f4b24ed8dd8847d28277bb942def4dd7ae38  app/src/main/kotlin/com/schulzcode/y2player/core/state/AppAction.kt
-cbf3034381d0e5df2e8882f4c53380a1834e94ac3c3a7135a526dc990f25c6a7  app/src/main/kotlin/com/schulzcode/y2player/core/state/AppReducer.kt
+b9854a5de8740d4129fa5c4adfc195b061f22b7c8505dc82c73b0422338513e3  app/src/main/kotlin/com/schulzcode/y2player/core/state/AppAction.kt
+c63707ade04f510498f5fb3eae2391dce637915b7ab333fcfdcf09d3d4057352  app/src/main/kotlin/com/schulzcode/y2player/core/state/AppReducer.kt
 b3c11832e845a043a54037d3c165fc7c4cd3965017042971322373ce1c6e6de5  app/src/main/kotlin/com/schulzcode/y2player/core/state/AppState.kt
 bf6a8880815051c23316f1079fd419ff6b1fb7d241ad0f15ecabcb1de165d6fb  app/src/main/kotlin/com/schulzcode/y2player/core/state/AppStore.kt
 c640eebbf1445c9633688443621c9b4b81f3b8ae1c5886935f72a526477130eb  app/src/main/kotlin/com/schulzcode/y2player/core/state/ClockPresentation.kt
@@ -62,10 +62,10 @@ c77f3c1b5960215b7d8a0785bb48b40e2e9afc165ba34b3dd38acc98d431cb09  app/src/main/k
 788e6017a0bebeafc8d124ce0848b06f2e0ff48815d0ea0bae196b6f6b0d5bd6  app/src/main/kotlin/com/schulzcode/y2player/core/state/Screen.kt
 e74c7cae875682a3908e1cc64d48252a6f3fc175ac9a34bd6da2a2ca9d4ce952  app/src/main/kotlin/com/schulzcode/y2player/core/state/ScreenContent.kt
 a66103f7f2cd0ce4cd29fa680573326afe3fa8a34dda2f98e46db44d50aec259  app/src/main/kotlin/com/schulzcode/y2player/core/state/SearchKeyboard.kt
-8202f9ef57fd5e1a9802a69d4f5e78bda5594571d3a173e38e98aba128374c4d  app/src/main/kotlin/com/schulzcode/y2player/core/state/ShabadIndex.kt
+47fbd590b3ee5d0165f61844993748412130443affbb793e9ba59f247036033d  app/src/main/kotlin/com/schulzcode/y2player/core/state/ShabadIndex.kt
 31be321acc791e78ce0797698ec6c32bc510f084cd6ef25a464a7e8c4f52cf1e  app/src/main/kotlin/com/schulzcode/y2player/core/state/SleepPicker.kt
 9b36852217706500dec92d5b613839387b9289f2f6f53d83fdf6f5d04da4f835  app/src/main/kotlin/com/schulzcode/y2player/core/state/SleepTimerPresentation.kt
-11d92353412ae611d3186e2d21fa766e98c8077dce9f43e8cb24f9fe58a1c352  app/src/main/kotlin/com/schulzcode/y2player/core/state/TalksContent.kt
+fdcf21da1527a74f893e9bad8414159fc907370088f9aa61cf09838dba791717  app/src/main/kotlin/com/schulzcode/y2player/core/state/TalksContent.kt
 b4cb48d2c35e80e6d888a8ff61912755dd84a7e3af57b82332424f7d6c4695e2  app/src/main/kotlin/com/schulzcode/y2player/core/state/VideoBrowseState.kt
 4dcc12179aebb25b2f581d8042ac3f08712b93ca073d9f75a127d1dc8ef804c3  app/src/main/kotlin/com/schulzcode/y2player/diagnostics/DiagnosticLogger.kt
 c08dbc29dd3094e3a2810dc2dee860622f0b3d573fc9a17e7d4f8d2d6d7299d9  app/src/main/kotlin/com/schulzcode/y2player/diagnostics/DiagnosticsModels.kt
@@ -78,10 +78,10 @@ edd66934fa7caf07bcdc0d304c9262c1469bfc7733f46104642ea2a7dd174548  app/src/main/k
 d7ad1840394b86d0048e594a1971e3add9b7822852614f3f7d168efa59f69b29  app/src/main/kotlin/com/schulzcode/y2player/diagnostics/PlaybackHistory.kt
 282776b0c609b009d4e8bdbb19a59036b6d0ab535d1ccd9bd08469ae7f1627fe  app/src/main/kotlin/com/schulzcode/y2player/fm/FmController.kt
 01b3c1cc9f607b8f4123f4e586e768264763f701db943e25f67d3214ec7060c1  app/src/main/kotlin/com/schulzcode/y2player/fm/FmModels.kt
-40b00a0f910f8f68d8a36128c4be253874adbc19b82b673b2a45b6c74b8d93e4  app/src/main/kotlin/com/schulzcode/y2player/gurbani/GurbaniText.kt
-b006a50f9a925b13318ce16f00544084aabb1fb91a91a604992220513950ff8c  app/src/main/kotlin/com/schulzcode/y2player/gurbani/ShabadActivity.kt
-4ab5ef2ee80ad61db4ab217d038ddd1b830f3a1c915103360e91e8989b75c1da  app/src/main/kotlin/com/schulzcode/y2player/gurbani/ShabadIndexLoader.kt
-57db70ae6d592bada2508a51d1e2c7e9652a53932c75870f461af4650b10cfa0  app/src/main/kotlin/com/schulzcode/y2player/gurbani/ShabadView.kt
+6c95c704dbe98e1662149e1b4a4d9025662fcd9473b25a974e7c52d4ffe1f88f  app/src/main/kotlin/com/schulzcode/y2player/gurbani/GurbaniText.kt
+5836a3659df98f8441c546fb035f6420bdf8035174e4aa4a9a05651ad9b095a3  app/src/main/kotlin/com/schulzcode/y2player/gurbani/ShabadActivity.kt
+c8f8674a6d005652922fb61a82cb61086b3b7cde0e538b9596b71fa61c3fffb5  app/src/main/kotlin/com/schulzcode/y2player/gurbani/ShabadIndexLoader.kt
+3e39eca38ca5ff59a05e1a4b612a60084cf655a27dff5df601001977a0f7aa38  app/src/main/kotlin/com/schulzcode/y2player/gurbani/ShabadView.kt
 1e77ce09fdb9ba2dadc51b5d8f80486bdc48ada0d79e5de6aeaad778f57a33c4  app/src/main/kotlin/com/schulzcode/y2player/input/HapticController.kt
 88fae3ba0e11e7ba7464aac19d97902471e1881af78eaef8f6d7de2439ad30da  app/src/main/kotlin/com/schulzcode/y2player/input/HapticPolicy.kt
 709b2a069e24c78a6600fbfdbc5d8d5f6cb321b98cc7069b7c9b22fe69562189  app/src/main/kotlin/com/schulzcode/y2player/input/HardwareKeyGate.kt
@@ -91,7 +91,7 @@ b1aeda0d5e089bbaafe1b88b05694dd5bf3a8dce43418a79f1d0425ff0f9f742  app/src/main/k
 92a817ab44b5d535e77c79b1753221079ea374c707d702664c96b67afc013d6b  app/src/main/kotlin/com/schulzcode/y2player/input/Y2InputController.kt
 78e747b0950c99d327154c9d84e48dc94ea8cdac9561f78d05473c75ae872f6e  app/src/main/kotlin/com/schulzcode/y2player/library/FavouritesFile.kt
 984b2b678188aef71ae7b9efd5ea1dd814049b4419cd214f644d4ea45bbe06aa  app/src/main/kotlin/com/schulzcode/y2player/library/LibraryDatabase.kt
-8d6ed806c58d94a8eb5f357a9377a841ce4387de0bc4e8432cf66639cae7b446  app/src/main/kotlin/com/schulzcode/y2player/library/LibraryRepository.kt
+31c9f9a011a3950061e086e21f1e65dd860e8dd5df943d10ca0aec4bb6a2c0a2  app/src/main/kotlin/com/schulzcode/y2player/library/LibraryRepository.kt
 6f0837519f36a821384dfcb084b6979a7e5cd576200352b72d1cbda1d282c06d  app/src/main/kotlin/com/schulzcode/y2player/library/LibraryScanner.kt
 9663e1d00cc989787bc9936d7d06e167cb53f73816471768c4ce6590ec952acc  app/src/main/kotlin/com/schulzcode/y2player/library/MetadataReader.kt
 6e5bd03e4ddfcf57804175b62448b2924d9f690861cdac50b0b24bcdca76bda0  app/src/main/kotlin/com/schulzcode/y2player/library/PlayedEpisodeStore.kt
@@ -100,6 +100,7 @@ e154b25e7a07f1f2f5c9d866dd5fe004caa6057b1afbe7b72a7c97e80ca21086  app/src/main/k
 81c8f751368b2b74b585f74ecc9a3b1affc73a612f562199de007f0f35541e0b  app/src/main/kotlin/com/schulzcode/y2player/library/PlaylistTextReader.kt
 6831864ac3f7f451a4a782ee9a43df617ef838ac8813ff5c04254ec74867eef7  app/src/main/kotlin/com/schulzcode/y2player/library/ScanProfiler.kt
 6bf416e81a3c309e9f4be44a9579e1f44da00a39041d0d52414dce4c3ed98629  app/src/main/kotlin/com/schulzcode/y2player/library/ScanReason.kt
+4cea357c13252a6028490892bddfc89e971883fc29919377096ccc623313089f  app/src/main/kotlin/com/schulzcode/y2player/library/TrackNames.kt
 fc645faa80126676596b50d80d51f891d1a2b9772cae93b037ceb2053fca8967  app/src/main/kotlin/com/schulzcode/y2player/playback/AudioBalance.kt
 8590990c2c740620dd0bc024c68ca31e4e5bd5fb79c233cd164ffe871faa3c49  app/src/main/kotlin/com/schulzcode/y2player/playback/AudioEffectsController.kt
 b942d95cb7525ce4bd258f998fcb23aa70251f4372e334b5f5e7807a3724baf8  app/src/main/kotlin/com/schulzcode/y2player/playback/AudioFocusController.kt
@@ -144,7 +145,7 @@ a8adb38b42aa40d990282876072e9b0fcd71ead5424b75c1a14913f74e2d7ce1  app/src/main/k
 ae9e0b1b6dceb216524877c793c8ffeb60158617762f1324330246c0a5d014ef  app/src/main/kotlin/com/schulzcode/y2player/storage/UsbState.kt
 515d88d5bbb82ec604e13729d6afbc3de9e2fe684f2daf8f1d5d22ab56518111  app/src/main/kotlin/com/schulzcode/y2player/storage/UsbStateMonitor.kt
 98e436df84600252ff8860909c494c9eb464c77c4c4add8ea62f2cba6592a97e  app/src/main/kotlin/com/schulzcode/y2player/storage/Y2StoragePaths.kt
-727f1da748bae6234c8b5c9dec9914acc3f36cb4c85e34b38e8e7d43422e42a6  app/src/main/kotlin/com/schulzcode/y2player/ui/MainActivity.kt
+4d7a6f4e94afc537b2bfd4a4e2d5dd010357fd9ee7a6b95c1e4c3609343f3dc3  app/src/main/kotlin/com/schulzcode/y2player/ui/MainActivity.kt
 075f438d5ca2f46eda8a158f6f388c054044407252f0072a1d8eac76b0473b06  app/src/main/kotlin/com/schulzcode/y2player/ui/PocketLockView.kt
 87916f49d5f0736de95e573c749bdb8ed037575db766705e89f214787b10f48c  app/src/main/kotlin/com/schulzcode/y2player/ui/SelectedTextScroller.kt
 75f3b8603b01afa186d2eedfea8c93c416cd99591c4587c50ff5bef61d80c782  app/src/main/kotlin/com/schulzcode/y2player/ui/VisibleRowArtworkPlanner.kt
@@ -202,7 +203,7 @@ ddd3d03fe624fb744a6e9a46f00cd0ba4e3d7fcb34ea674a47c2e6302896222e  app/src/test/k
 67f3923c30c767578f56d9faa4adfb5d6a0667c4b856bb36f2a3419be0cd9880  app/src/test/kotlin/com/schulzcode/y2player/core/state/SearchFlowTest.kt
 25e382c3a14355b61bba7998aa9af92d5694e793422c64c44424d2e099e815c7  app/src/test/kotlin/com/schulzcode/y2player/core/state/SehajPaathTalksTest.kt
 e40e0fa036eb16e2a31bd531b6d956f80c844df0167a26136a4dc8eef9bf4be7  app/src/test/kotlin/com/schulzcode/y2player/core/state/SleepTimerPresentationTest.kt
-38b5752689641efa9fb4c7e257814ba14e30d82cca6cac95101e0e07edba1301  app/src/test/kotlin/com/schulzcode/y2player/core/state/TalksAndHomeTest.kt
+4b8de6f13b3f5e69ef43eda0f19de813353d46ae0c4436b0f032a2aeffd644bd  app/src/test/kotlin/com/schulzcode/y2player/core/state/TalksAndHomeTest.kt
 ecb836285837bad74889784c19a51e8e64f9b47c294e1d5ee42a81ee81d51f29  app/src/test/kotlin/com/schulzcode/y2player/core/state/TransientMessageBackTest.kt
 d5a63c08ebe07c4d31d96c999c8f250cf1ef00a357aabe653998149bbea73213  app/src/test/kotlin/com/schulzcode/y2player/core/state/UiCorrectnessTest.kt
 5fb2e0f0f37cff7e197ce4820379c8c16147572bc909d46ce75197e4d740d72e  app/src/test/kotlin/com/schulzcode/y2player/core/state/VideoNavigationTest.kt
@@ -214,6 +215,7 @@ a0257d77d2993252c3c23ebd10f3145ec86973bb9e51404d978f3a1467878be7  app/src/test/k
 28c082ff445a9ed316080745e512bcabaa1f91364ab4169d7ac2103aeae6dd24  app/src/test/kotlin/com/schulzcode/y2player/diagnostics/PlaybackHistoryWriterTest.kt
 34f152314ed2ad31f81ef0f4e1df1f3b6d38a91b191aa70f336a0aa4ca55ca4f  app/src/test/kotlin/com/schulzcode/y2player/gurbani/GurbaniOverridesTest.kt
 730bb07abc65e240b6340f203db656a9b85867c5117bef51b558dde3aeeb25e8  app/src/test/kotlin/com/schulzcode/y2player/gurbani/PassageFollowTest.kt
+f440f56597c6f973fec221f73e4e9af3abae812a496eac6c2dd39e605e0e1dad  app/src/test/kotlin/com/schulzcode/y2player/gurbani/ShabadPageTest.kt
 a060e6aab28ed6ee25cc9ea1e5868fd23470b2498f356dee409fab492e10b761  app/src/test/kotlin/com/schulzcode/y2player/input/FirstBootProvisioningArchitectureTest.kt
 2dab11a62af2c0f5db6dc43cd73da70fa22f9ada078bcc7b37523c0b52750ef8  app/src/test/kotlin/com/schulzcode/y2player/input/HapticPolicyTest.kt
 eaf6def6ef8178324976f843f384fa6dbf9d32d4604b6aae5427ba88fd9e0b4b  app/src/test/kotlin/com/schulzcode/y2player/input/HardwareKeyGateTest.kt
@@ -229,6 +231,7 @@ ae1849da8969ceb98a0107098eeb2afcf49ea07b90041f05307c996dbfa7a71e  app/src/test/k
 bfbb9658e88d518885cb3b789b8cdc457e1c4ac4bb30b404d3a44050eed391e7  app/src/test/kotlin/com/schulzcode/y2player/library/PlaylistPathResolverTest.kt
 5d8b6a5afe8b3b775d675de7c23f5c1ed3595b9c1711a58cb9a16dbf038fda4b  app/src/test/kotlin/com/schulzcode/y2player/library/PlaylistTextReaderTest.kt
 46d97739f5125c124903fd9484510afc656ea031de9149224b51afa1024e6c8b  app/src/test/kotlin/com/schulzcode/y2player/library/ScanReasonTest.kt
+cebe9b7a80ed821b3a784b0c2ba1f1a2fd939cdfc5a644eece148893558a4bbf  app/src/test/kotlin/com/schulzcode/y2player/library/TrackNamesTest.kt
 bd7afd3c86231f97274d3ac4e91fb3203864966a5f5bb52de86a9a2cf77eb5a1  app/src/test/kotlin/com/schulzcode/y2player/playback/AudioBalanceTest.kt
 b8859240b914b2b9da83e4a489aed7b63297cba6f1c476658c9c0d44793c02e9  app/src/test/kotlin/com/schulzcode/y2player/playback/AudioOutputTest.kt
 76166c3bdf8d88dbcb7e53a20a47f600c93f6fda956fdc92f047b41bacbbed14  app/src/test/kotlin/com/schulzcode/y2player/playback/CrossfadeModeTest.kt
@@ -343,6 +346,7 @@ f9d23a45fd3eba52989828ef5ae6c2021edf286e4349b8c77a93793a21454180  tools/fonts/bu
 ebfc6db7d6043a8b384da08f63e7c1bcac820d28b33c0f5bd61aa580d3e135ce  tools/gradle-wrapper-bootstrap/README.md
 a408eb6c4fe959372bd782734272788ddfdad816dd034c9cb6e61bd6f5b479ee  tools/gradle-wrapper-bootstrap/src/org/gradle/wrapper/GradleWrapperMain.java
 b0544a6ed09134eeb58219407ea739e0164330d5eae8657424e20e7e6f9cf5a4  tools/gurbani/build_y2_gurbani.py
+545812c05d45f1d7253c27b3df47f82cc21b2f302ed920183557a7aa818349ad  tools/gurbani/refresh_y2_gurbani.py
 804f096570d1cbe731d52418230fca7cba2a635885ab3d057430d7a79e123238  tools/katha/katha_video.py
 6991fe8321188efcd8e36923e067be2a8493b9dd6343cb1a0ffe8b0922d18293  tools/media/README.md
 21c561e48061bcab936d1c756a09e2327a1c27db35a71a7e6efd4bd48b7ba3c5  tools/media/compare-results.py

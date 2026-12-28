@@ -11,6 +11,11 @@ import java.io.File
  * (Nitnem). A shabad the script could not be sure of is there too, marked
  * unconfirmed, with the other shabads it might be.
  *
+ * A bani that is not one stretch of the Granth (Asa Di Vaar as it is sung, with the
+ * chhants among its pauris; Rehras; the banis from the Dasam Granth) has its lines
+ * written out in the order they are sung, in bani_lines. The pad arth of a tuk is in
+ * pads. A file written before those tables existed still opens without them.
+ *
  * What the listener decides on the player (this is the shabad, it is another, or
  * it has none) is added to overrides.tsv beside the file. The player reads it
  * before the database, and the script reads it on every run, so a choice made on
@@ -30,15 +35,21 @@ class GurbaniText(private val file: File) {
         /** The English has no Sahib Singh arth behind it. */
         val noSource: Boolean,
         val section: String,
-        val author: String
+        val author: String,
+        /** Word meanings: English where there is an English one, Prof. Sahib Singh's Punjabi otherwise. */
+        val pad: String = "",
+        /** Which part of a long bani this is, from 1; 0 where the bani is not in parts. */
+        val part: Int = 0
     ) {
+        /** Where the line is from, as the foot of the page says it. */
+        val source: String get() = if (ang > 0) "Ang $ang" else section
         val isHeading: Boolean get() = kind == 'M' || kind == 'B' || kind == 'H'
     }
 
     enum class Kind { SHABAD, ANGS, BANI }
 
-    /** A shabad an uncertain recording might be: its line, best first. */
-    data class Candidate(val rank: Int, val lineId: String, val focusSeq: Int)
+    /** A shabad a recording might be, best first: the line its title is like, and that line's place. */
+    data class Candidate(val rank: Int, val lineId: String, val focusSeq: Int, val gurmukhi: String = "", val ang: Int = 0)
 
     data class Passage(
         val path: String,
@@ -49,13 +60,21 @@ class GurbaniText(private val file: File) {
         /** False when the title only probably names this shabad. */
         val confident: Boolean = true,
         val candidates: List<Candidate> = emptyList(),
-        /** Which of [candidates] this is. */
-        val candidate: Int = 0,
         /** The line this shabad was found by, kept when the listener confirms it. */
-        val lineId: String? = null
+        val lineId: String? = null,
+        /** Read straight through (Sehaj Paath, Nitnem), so the page can follow the recording. */
+        val follows: Boolean = kind != Kind.SHABAD
     ) {
-        /** Sehaj Paath and banis are read straight through, so the page can follow the recording. */
-        val follows: Boolean get() = kind != Kind.SHABAD
+        /** Where each part of a long bani begins, as line positions; empty when it has none. */
+        val parts: List<Int> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            val starts = ArrayList<Int>()
+            var last = 0
+            lines.forEachIndexed { index, line -> if (line.part > last) { last = line.part; starts += index } }
+            if (starts.size > 1) starts else emptyList()
+        }
+
+        /** The part [index] is in, from 0. */
+        fun partAt(index: Int): Int = parts.indexOfLast { it <= index }.coerceAtLeast(0)
     }
 
     sealed interface Lookup {
@@ -79,9 +98,10 @@ class GurbaniText(private val file: File) {
             null, BACK_TO_GUESS -> Unit
             NONE -> return Lookup.MarkedNone
             else -> seqOf(db, chosen)?.let { seq ->
-                shabad(db, path, seq, confident = true, candidates = emptyList(), candidate = 0)?.let { return Lookup.Found(it) }
+                shabad(db, path, seq, confident = true, candidates = candidates(db, path))?.let { return Lookup.Found(it) }
             }
         }
+        bani(db, path)?.let { return Lookup.Found(it) }
         val row = db.rawQuery(
             "SELECT kind, first_seq, last_seq, focus_seq, label, confident FROM tracks WHERE path = ? COLLATE NOCASE",
             arrayOf(path)
@@ -99,20 +119,31 @@ class GurbaniText(private val file: File) {
             else -> return Lookup.Unknown
         }
         if (kind == Kind.SHABAD && row.focusSeq != null) {
-            val candidates = if (row.confident) emptyList() else candidates(db, path)
-            return shabad(db, path, row.focusSeq, row.confident, candidates, 0)?.let { Lookup.Found(it) } ?: Lookup.Unknown
+            return shabad(db, path, row.focusSeq, row.confident, candidates(db, path))?.let { Lookup.Found(it) } ?: Lookup.Unknown
         }
         val lines = lines(db, row.first, row.last)
         if (lines.isEmpty()) return Lookup.Unknown
         return Lookup.Found(Passage(path, kind, lines, 0, row.label))
     }
 
-    /** The next shabad an unconfirmed recording might be, after [current]; still unconfirmed. */
-    fun nextCandidate(current: Passage): Passage? {
-        if (current.candidates.size < 2) return null
-        val db = open() ?: return null
-        val next = (current.candidate + 1) % current.candidates.size
-        return shabad(db, current.path, current.candidates[next].focusSeq, false, current.candidates, next)
+    /** A whole bani written out in the order it is sung or read, or null when this recording is not one. */
+    private fun bani(db: SQLiteDatabase, path: String): Passage? {
+        if (!has(db, "track_banis")) return null
+        val (key, label, follows) = db.rawQuery(
+            "SELECT bani, label, follows FROM track_banis WHERE path = ? COLLATE NOCASE", arrayOf(path)
+        ).use { if (it.moveToFirst()) Triple(it.getString(0), it.getString(1), it.getInt(2) != 0) else null } ?: return null
+        val lines = db.rawQuery(
+            "SELECT pos, ang, kind, gurmukhi, english, nosrc, section, author, pad, part FROM bani_lines WHERE bani = ? ORDER BY pos",
+            arrayOf(key)
+        ).use { cursor -> buildList { while (cursor.moveToNext()) add(lineOf(cursor, part = cursor.getInt(9))) } }
+        if (lines.isEmpty()) return null
+        return Passage(path, Kind.BANI, lines, 0, label, follows = follows)
+    }
+
+    private val tables = HashMap<String, Boolean>()
+
+    private fun has(db: SQLiteDatabase, table: String): Boolean = tables.getOrPut(table) {
+        db.rawQuery("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", arrayOf(table)).use { it.moveToFirst() }
     }
 
     /** Keeps the listener's choice on the card: [lineId] is the shabad, or null for none. */
@@ -131,7 +162,7 @@ class GurbaniText(private val file: File) {
     )
 
     private fun shabad(
-        db: SQLiteDatabase, path: String, focusSeq: Int, confident: Boolean, candidates: List<Candidate>, candidate: Int
+        db: SQLiteDatabase, path: String, focusSeq: Int, confident: Boolean, candidates: List<Candidate>
     ): Passage? {
         val range = db.rawQuery(
             "SELECT s.first_seq, s.last_seq, l.id FROM lines l JOIN shabads s ON s.shabad = l.shabad WHERE l.seq = ?",
@@ -140,12 +171,18 @@ class GurbaniText(private val file: File) {
         val lines = lines(db, range.first, range.second)
         if (lines.isEmpty()) return null
         val focus = lines.indexOfFirst { it.seq == focusSeq }.coerceAtLeast(0)
-        return Passage(path, Kind.SHABAD, lines, focus, null, confident, candidates, candidate, range.third)
+        return Passage(path, Kind.SHABAD, lines, focus, null, confident, candidates, range.third)
     }
 
     private fun candidates(db: SQLiteDatabase, path: String): List<Candidate> = db.rawQuery(
-        "SELECT rank, line_id, focus_seq FROM candidates WHERE path = ? COLLATE NOCASE ORDER BY rank", arrayOf(path)
-    ).use { cursor -> buildList { while (cursor.moveToNext()) add(Candidate(cursor.getInt(0), cursor.getString(1), cursor.getInt(2))) } }
+        "SELECT c.rank, c.line_id, c.focus_seq, l.gurmukhi, l.ang FROM candidates c JOIN lines l ON l.seq = c.focus_seq " +
+            "WHERE c.path = ? COLLATE NOCASE ORDER BY c.rank", arrayOf(path)
+    ).use { cursor ->
+        buildList {
+            while (cursor.moveToNext()) add(Candidate(cursor.getInt(0), cursor.getString(1), cursor.getInt(2),
+                cursor.getString(3).orEmpty(), cursor.getInt(4)))
+        }
+    }
 
     private fun seqOf(db: SQLiteDatabase, lineId: String): Int? =
         db.rawQuery("SELECT seq FROM lines WHERE id = ?", arrayOf(lineId)).use { if (it.moveToFirst()) it.getInt(0) else null }
@@ -163,23 +200,28 @@ class GurbaniText(private val file: File) {
         database = null
     }
 
-    private fun lines(db: SQLiteDatabase, first: Int, last: Int): List<Line> = db.rawQuery(
-        "SELECT seq, ang, kind, gurmukhi, english, nosrc, section, author FROM lines WHERE seq BETWEEN ? AND ? ORDER BY seq",
-        arrayOf(first.toString(), last.toString())
-    ).use { cursor ->
-        buildList {
-            while (cursor.moveToNext()) add(Line(
-                seq = cursor.getInt(0),
-                ang = cursor.getInt(1),
-                kind = cursor.getString(2).firstOrNull() ?: 'T',
-                gurmukhi = cursor.getString(3).orEmpty(),
-                english = cursor.getString(4).orEmpty(),
-                noSource = cursor.getInt(5) != 0,
-                section = cursor.getString(6).orEmpty(),
-                author = cursor.getString(7).orEmpty()
-            ))
-        }
+    private fun lines(db: SQLiteDatabase, first: Int, last: Int): List<Line> {
+        val pads = has(db, "pads")
+        return db.rawQuery(
+            "SELECT l.seq, l.ang, l.kind, l.gurmukhi, l.english, l.nosrc, l.section, l.author, " +
+                (if (pads) "p.pad FROM lines l LEFT JOIN pads p ON p.seq = l.seq" else "'' FROM lines l") +
+                " WHERE l.seq BETWEEN ? AND ? ORDER BY l.seq",
+            arrayOf(first.toString(), last.toString())
+        ).use { cursor -> buildList { while (cursor.moveToNext()) add(lineOf(cursor)) } }
     }
+
+    private fun lineOf(cursor: android.database.Cursor, part: Int = 0) = Line(
+        seq = cursor.getInt(0),
+        ang = cursor.getInt(1),
+        kind = cursor.getString(2).orEmpty().firstOrNull() ?: 'T',
+        gurmukhi = cursor.getString(3).orEmpty(),
+        english = cursor.getString(4).orEmpty(),
+        noSource = cursor.getInt(5) != 0,
+        section = cursor.getString(6).orEmpty(),
+        author = cursor.getString(7).orEmpty(),
+        pad = cursor.getString(8).orEmpty(),
+        part = part
+    )
 
     private fun open(): SQLiteDatabase? {
         database?.let { return it }
